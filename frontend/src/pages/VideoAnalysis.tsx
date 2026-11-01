@@ -4,6 +4,7 @@ import {
 } from "react";
 
 import { api } from "../services/api";
+import { toast } from "react-toastify";
 
 import {
     AnalysisReport,
@@ -82,11 +83,17 @@ export default function VideoAnalysis() {
     ) {
 
         try {
-
-            const currentVideo =
-                await api.getVideo(
-                    videoId
-                );
+            // Resolve the saved selection against the live library first. A
+            // deleted/cleared record must not leave the page polling a ghost ID.
+            const library = await api.getVideos(0, 100);
+            const currentVideo = library.items.find(item => item.id === videoId)
+                ?? await api.getCurrentVideo();
+            if (!currentVideo) {
+                localStorage.removeItem("sentinelai_last_video_id");
+                setVideo(null); setReport(null); setEvents([]);
+                return;
+            }
+            localStorage.setItem("sentinelai_last_video_id", String(currentVideo.id));
 
             setVideo(
                 currentVideo
@@ -103,11 +110,11 @@ export default function VideoAnalysis() {
                 ] =
                     await Promise.all([
                         api.getVideoReport(
-                            videoId
+                            currentVideo.id
                         ),
 
                         api.getVideoEvents(
-                            videoId
+                            currentVideo.id
                         ),
                     ]);
 
@@ -216,6 +223,7 @@ export default function VideoAnalysis() {
                             setMessage(
                                 "Analysis completed successfully."
                             );
+                            toast.success("Video analysis completed.");
                         }
 
 
@@ -233,15 +241,19 @@ export default function VideoAnalysis() {
                             );
 
                             setError(
-                                "Analysis failed. Check the backend terminal."
+                                current.analysis_error ?? "Analysis failed. Check the backend terminal."
                             );
+                            toast.error(current.analysis_error ?? "Video analysis failed.", { toastId: `analysis-${video.id}-failed` });
                         }
 
                     } catch (err) {
-
-                        console.error(
-                            err
-                        );
+                        if (err instanceof Error && err.message.includes("404")) {
+                            window.clearInterval(timer);
+                            localStorage.removeItem("sentinelai_last_video_id");
+                            setVideo(null); setReport(null); setEvents([]); setLoading(false);
+                            return;
+                        }
+                        console.error(err);
                     }
 
                 },
@@ -318,6 +330,8 @@ export default function VideoAnalysis() {
 
         if (!file) {
 
+            toast.error("Select a video file before starting analysis.");
+
             setError(
                 "Please select a video."
             );
@@ -382,6 +396,7 @@ export default function VideoAnalysis() {
             setMessage(
                 "Video uploaded. Analysis is processing..."
             );
+            toast.success("Video uploaded. Analysis has started.");
 
         } catch (err) {
 
@@ -486,6 +501,7 @@ export default function VideoAnalysis() {
             setMessage(
                 "Video deleted successfully."
             );
+            toast.success("Video and its saved analysis were deleted.");
 
         } catch (err) {
 
@@ -509,84 +525,6 @@ export default function VideoAnalysis() {
 
 
     // ========================================================
-    // PERSON COUNT
-    // ========================================================
-
-    const objectCounts =
-        report?.objects
-            ?.unique_objects_by_class
-        ?? {};
-
-
-    const personCount =
-        (
-            objectCounts[
-            "pedestrian"
-            ] ?? 0
-        )
-        +
-        (
-            objectCounts[
-            "people"
-            ] ?? 0
-        )
-        +
-        (
-            objectCounts[
-            "person"
-            ] ?? 0
-        );
-
-
-    // ========================================================
-    // VEHICLE COUNT
-    // ========================================================
-
-    const vehicleCount =
-        (
-            objectCounts[
-            "bicycle"
-            ] ?? 0
-        )
-        +
-        (
-            objectCounts[
-            "car"
-            ] ?? 0
-        )
-        +
-        (
-            objectCounts[
-            "van"
-            ] ?? 0
-        )
-        +
-        (
-            objectCounts[
-            "truck"
-            ] ?? 0
-        )
-        +
-        (
-            objectCounts[
-            "bus"
-            ] ?? 0
-        )
-        +
-        (
-            objectCounts[
-            "motor"
-            ] ?? 0
-        )
-        +
-        (
-            objectCounts[
-            "motorcycle"
-            ] ?? 0
-        );
-
-
-    // ========================================================
     // UI
     // ========================================================
 
@@ -595,15 +533,14 @@ export default function VideoAnalysis() {
 
             <div className="page-header">
 
+                <div className="eyebrow"><span className="eyebrow-mark"/> VIDEO INTELLIGENCE</div>
+
                 <h1>
-                    Video Analysis
+                    Analyze a video<span className="heading-period">.</span>
                 </h1>
 
                 <p>
-                    Upload a surveillance
-                    video and run
-                    AI-powered detection
-                    and tracking.
+                    Upload surveillance footage to detect and track objects, then review the annotated output and generated events.
                 </p>
 
             </div>
@@ -786,44 +723,29 @@ export default function VideoAnalysis() {
                         <section className="stats-grid">
 
                             <StatCard
-                                label="Persons"
+                                label="Video duration"
                                 value={
-                                    personCount
+                                    `${report.video.duration_seconds.toFixed(1)}s`
                                 }
                             />
 
                             <StatCard
-                                label="Vehicles"
+                                label="Frames analyzed"
                                 value={
-                                    vehicleCount
+                                    report.video.frames
                                 }
                             />
 
-                            <StatCard
-                                label="Unique Tracks"
-                                value={
-                                    report.tracking
-                                        .unique_tracks
-                                }
-                            />
+                            <StatCard label="Security events" value={report.totals.events} />
 
                             <StatCard
-                                label="Total Events"
-                                value={
-                                    report.totals
-                                        .events
-                                }
-                            />
-
-                            <StatCard
-                                label="Critical Alerts"
+                                label="Review alerts"
                                 value={
                                     events.filter(
                                         (
                                             event
                                         ) =>
-                                            event.severity
-                                            === "critical"
+                                            event.severity === "critical" || event.severity === "warning"
                                     ).length
                                 }
                             />
@@ -844,11 +766,11 @@ export default function VideoAnalysis() {
                                     <div>
 
                                         <h2>
-                                            Object Detection
+                                            Threat Classification
                                         </h2>
 
                                         <span>
-                                            Unique tracked objects
+                                            Dedicated threat model with scene-context review
                                         </span>
 
                                     </div>
@@ -856,42 +778,8 @@ export default function VideoAnalysis() {
                                 </div>
 
 
-                                <div className="object-grid">
-
-                                    {Object.entries(
-                                        objectCounts
-                                    ).map(
-                                        (
-                                            [
-                                                name,
-                                                count,
-                                            ]
-                                        ) => (
-
-                                            <div
-                                                className="object-card"
-                                                key={
-                                                    name
-                                                }
-                                            >
-
-                                                <div className="object-name">
-                                                    {
-                                                        name
-                                                    }
-                                                </div>
-
-                                                <div className="object-value">
-                                                    {
-                                                        count
-                                                    }
-                                                </div>
-
-                                            </div>
-
-                                        )
-                                    )}
-
+                                <div className="empty-inline">
+                                    {report.context_assessment?.expected_shooting_range_detected ? "Shooting range detected from repeated tire-backstop evidence. Firearm matches are expected-use context, not threat alerts." : "No expected-use scene was verified. Potential weapon matches require operator review."}
                                 </div>
 
                             </div>
@@ -935,22 +823,10 @@ export default function VideoAnalysis() {
                                 />
 
 
-                                <InfoRow
-                                    label="Unique Tracks"
-                                    value={String(
-                                        report.tracking
-                                            .unique_tracks
-                                    )}
-                                />
-
-
-                                <InfoRow
-                                    label="Track Observations"
-                                    value={String(
-                                        report.tracking
-                                            .total_track_observations
-                                    )}
-                                />
+                                {report.context_assessment && <InfoRow
+                                    label="Scene Context"
+                                    value={report.context_assessment.expected_shooting_range_detected ? "Shooting range detected" : "No expected-use context verified"}
+                                />}
 
                             </div>
 
@@ -1131,7 +1007,7 @@ function StatCard({
     value,
 }: {
     label: string;
-    value: number;
+    value: number | string;
 }) {
 
     return (
@@ -1143,15 +1019,9 @@ function StatCard({
             </div>
 
             <div className="stat-value">
-                {
-                    Number.isInteger(
-                        value
-                    )
-                        ? value
-                        : value.toFixed(
-                            2
-                        )
-                }
+                {typeof value === "number"
+                    ? Number.isInteger(value) ? value : value.toFixed(2)
+                    : value}
             </div>
 
         </div>

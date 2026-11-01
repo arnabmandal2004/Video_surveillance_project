@@ -1,9 +1,9 @@
 """
 SentinelAI Live Webcam Detector
 
-Uses the pretrained COCO YOLO11n model located at:
+Uses the pretrained COCO YOLO11n model stored in this project at:
 
-    E:/Video_surveillance/SentinelAI/yolo11n.pt
+    ml/models/threat/yolo11n.pt
 
 This module is intentionally separate from the VisDrone tracking
 pipeline used by recorded-video analysis.
@@ -26,7 +26,7 @@ from ultralytics import YOLO
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
-COCO_MODEL_PATH = PROJECT_ROOT / "yolo11n.pt"
+COCO_MODEL_PATH = PROJECT_ROOT / "ml" / "models" / "threat" / "yolo11n.pt"
 
 
 # ============================================================

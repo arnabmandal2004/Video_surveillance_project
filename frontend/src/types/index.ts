@@ -13,9 +13,16 @@ export interface Video {
     | "completed"
     | "failed";
 
-    annotated_video_path?: string | null;
+    analysis_error?: string | null;
 
     uploaded_at: string;
+}
+
+export interface VideoListResponse {
+    items: Video[];
+    skip: number;
+    limit: number;
+    count: number;
 }
 
 
@@ -46,6 +53,8 @@ export interface EventItem {
 
 export interface AlertItem {
     id: number;
+
+    video_id: number;
 
     type: string;
 
@@ -145,6 +154,11 @@ export interface AnalysisReport {
 
     tracking: TrackingSummary;
 
+    context_assessment?: {
+        expected_shooting_range_detected: boolean;
+        method: string;
+    };
+
     objects: ObjectSummary;
 
     events: Record<
@@ -224,6 +238,11 @@ export interface LiveThreatAlert {
     created_at: string;
 
     message: string;
+
+    email: {
+        sent: boolean;
+        reason?: string;
+    };
 }
 
 

@@ -1,9 +1,14 @@
-from fastapi import FastAPI
+from contextlib import asynccontextmanager
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
+from pymongo.errors import PyMongoError
 
-from app.database import init_db
-from app.config import GENERATED_DIR
+from app.database import close_database, connect_database
+from app.config import CORS_ORIGINS, GENERATED_DIR
 
 from app.api import (
     videos,
@@ -18,9 +23,20 @@ from app.api import (
 # APP
 # ============================================================
 
-app = FastAPI(
-    title="SentinelAI API",
-)
+logger = logging.getLogger("sentinelai.api")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    connect_database()
+    logger.info("MongoDB Atlas connected; SentinelAI API is ready.")
+    try:
+        yield
+    finally:
+        close_database()
+
+
+app = FastAPI(title="SentinelAI API", version="2.0.0", lifespan=lifespan)
 
 
 # ============================================================
@@ -29,7 +45,7 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -79,14 +95,13 @@ app.include_router(
 )
 
 
-# ============================================================
-# STARTUP
-# ============================================================
-
-@app.on_event("startup")
-def on_startup():
-
-    init_db()
+@app.exception_handler(PyMongoError)
+async def mongo_error_handler(_: Request, exc: PyMongoError):
+    logger.error("MongoDB operation failed: %s", type(exc).__name__)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database request failed. Check the MongoDB Atlas connection and try again."},
+    )
 
 
 # ============================================================
@@ -97,5 +112,7 @@ def on_startup():
 def root():
 
     return {
-        "status": "SentinelAI backend running"
+        "status": "ok",
+        "service": "SentinelAI API",
+        "database": "MongoDB Atlas",
     }

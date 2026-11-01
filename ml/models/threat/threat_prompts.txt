@@ -1,0 +1,32 @@
+gun
+handgun
+pistol
+revolver
+rifle
+shotgun
+person holding a gun
+person pointing a gun
+person holding a weapon
+knife
+scissors
+sword
+machete
+axe
+hatchet
+baseball bat
+hammer
+crowbar
+metal pipe
+bomb
+grenade
+shooting range
+firing range
+indoor shooting range
+outdoor shooting range
+target shooting range
+shooting range with paper targets
+person target shooting
+paper target at a shooting range
+shooting target
+tire backstop at a shooting range
+stacked tire shooting backstop

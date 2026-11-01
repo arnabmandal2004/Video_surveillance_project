@@ -1,372 +1,86 @@
-"""
-SentinelAI live webcam detection and threat alert service.
-
-YOLO11n COCO performs object detection.
-SentinelAI then applies the application-level threat policy.
-
-When a threat is detected, the original webcam frame can be
-saved automatically as a threat snapshot.
-"""
+"""Context-aware live webcam analysis using the shared local threat engine."""
 
 from __future__ import annotations
 
 import time
 from datetime import datetime
-from pathlib import Path
-from threading import Lock
 from typing import Any
 
-from app.config import GENERATED_DIR
+import cv2
+import numpy as np
 
-from ml.detection.webcam_detector import (
-    get_webcam_detector,
-)
-
-
-# ============================================================
-# THREAT POLICY
-# ============================================================
-
-THREAT_LEVELS: dict[str, str] = {
-    "knife": "HIGH",
-    "scissors": "HIGH",
-}
+from app.services.threat_detection_service import get_threat_engine
+from ml.detection.webcam_detector import get_webcam_detector
 
 
-SAFE_LABEL = "SAFE"
+def analyze_live_frame(image_bytes: bytes) -> dict[str, Any]:
+    frame = cv2.imdecode(np.frombuffer(image_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise ValueError("Unable to decode webcam frame.")
 
-
-# ============================================================
-# THREAT SNAPSHOT SETTINGS
-# ============================================================
-
-THREAT_SNAPSHOT_DIR = (
-    GENERATED_DIR / "threats"
-)
-
-THREAT_SNAPSHOT_DIR.mkdir(
-    parents=True,
-    exist_ok=True,
-)
-
-
-# Minimum time between automatically saved
-# snapshots for the same live detection stream.
-THREAT_SNAPSHOT_COOLDOWN = 3.0
-
-
-_last_snapshot_time = 0.0
-
-_snapshot_lock = Lock()
-
-
-# ============================================================
-# THREAT CLASSIFICATION
-# ============================================================
-
-def classify_threat(
-    class_name: str,
-) -> tuple[bool, str, str]:
-
-    normalized = (
-        str(class_name)
-        .strip()
-        .lower()
+    now = time.monotonic()
+    source = "live-webcam"
+    engine = get_threat_engine()
+    # Show everyday COCO classes continuously; the open-vocabulary threat
+    # engine separately checks for weapons and violent activity.
+    common_objects = get_webcam_detector().detect_frame(frame)["detections"]
+    detections = engine.process_frame(
+        frame, now, source, include_non_threats=True
     )
+    final_detections = [{
+        "class_id": item["class_id"],
+        "class_name": item["class_name"],
+        "display_name": item["class_name"].replace("_", " ").title(),
+        "confidence": item["confidence"],
+        "bbox": item["bbox"],
+        "is_threat": False,
+        "threat_level": "SAFE",
+        "message": "Common object detected.",
+    } for item in common_objects]
+    alerts = []
 
-    severity = THREAT_LEVELS.get(
-        normalized
-    )
-
-    if severity:
-
-        return (
-            True,
-            severity,
-            "Potential threat object detected.",
+    for item in detections:
+        if item["label"] in {"shooting_range_context", "shooting_range_evidence"}:
+            continue
+        final_detections.append({
+            "class_id": -1,
+            "class_name": item["label"],
+            "display_name": item.get("model_prompt", item["label"]).replace("_", " ").title(),
+            "confidence": item["confidence"],
+            "bbox": item["bbox"],
+            "is_threat": bool(item.get("is_threat")),
+            "threat_level": "HIGH" if item.get("is_threat") else "SAFE",
+            "message": item.get("message", "Object detected."),
+        })
+        if not item.get("is_threat"):
+            continue
+        item["observed_at"] = datetime.now().astimezone().strftime(
+            "%A, %B %d, %Y at %I:%M %p %Z"
         )
-
-    return (
-        False,
-        SAFE_LABEL,
-        "No configured threat rule for this object.",
-    )
-
-
-# ============================================================
-# SAVE THREAT SNAPSHOT
-# ============================================================
-
-def save_threat_snapshot(
-    image_bytes: bytes,
-    detections: list[dict[str, Any]],
-) -> dict[str, str] | None:
-
-    global _last_snapshot_time
-
-    threat_detections = [
-        detection
-        for detection in detections
-        if detection.get("is_threat")
-    ]
-
-    if not threat_detections:
-        return None
-
-    now = time.time()
-
-    with _snapshot_lock:
-
-        if (
-            now - _last_snapshot_time
-            < THREAT_SNAPSHOT_COOLDOWN
-        ):
-            return None
-
-        _last_snapshot_time = now
-
-    # --------------------------------------------------------
-    # Find highest severity threat
-    # --------------------------------------------------------
-
-    severity_rank = {
-        "NONE": 0,
-        "LOW": 1,
-        "MEDIUM": 2,
-        "HIGH": 3,
-    }
-
-    threat = max(
-        threat_detections,
-        key=lambda item:
-            severity_rank.get(
-                item.get(
-                    "threat_level",
-                    "NONE",
+        snapshot = engine.record_incident(frame, item, now, source)
+        if snapshot:
+            email_sent = bool(snapshot["email"].get("sent"))
+            alerts.append({
+                "triggered": True,
+                "object": item["label"],
+                "model_prompt": item.get("model_prompt", item["label"]),
+                "threat_level": "HIGH",
+                "confidence": item["confidence"],
+                **snapshot,
+                "message": (
+                    "An evidence image was saved and emailed to the designated recipient."
+                    if email_sent else
+                    "An evidence image was saved, but the alert email could not be sent. "
+                    f"{snapshot['email'].get('reason', 'Check the email settings.') }"
                 ),
-                0,
-            )
-    )
-
-    object_name = (
-        str(
-            threat.get(
-                "class_name",
-                "unknown",
-            )
-        )
-        .strip()
-        .lower()
-        .replace(
-            " ",
-            "_",
-        )
-    )
-
-    confidence = float(
-        threat.get(
-            "confidence",
-            0.0,
-        )
-    )
-
-    timestamp = datetime.now()
-
-    filename = (
-        f"threat_"
-        f"{timestamp:%Y%m%d_%H%M%S_%f}_"
-        f"{object_name}_"
-        f"{int(confidence * 100)}.jpg"
-    )
-
-    output_path = (
-        THREAT_SNAPSHOT_DIR /
-        filename
-    )
-
-    output_path.write_bytes(
-        image_bytes
-    )
+            })
 
     return {
-        "filename": filename,
-        "object": object_name,
-        "threat_level": str(
-            threat.get(
-                "threat_level",
-                "HIGH",
-            )
-        ),
-        "confidence": str(
-            round(
-                confidence,
-                4,
-            )
-        ),
-        "snapshot_url": (
-            f"/generated/threats/"
-            f"{filename}"
-        ),
-        "created_at": (
-            timestamp.isoformat()
-        ),
-    }
-
-
-# ============================================================
-# ANALYZE LIVE FRAME
-# ============================================================
-
-def analyze_live_frame(
-    image_bytes: bytes,
-) -> dict[str, Any]:
-
-    detector = get_webcam_detector()
-
-    result = detector.detect_bytes(
-        image_bytes
-    )
-
-    final_detections: list[
-        dict[str, Any]
-    ] = []
-
-    severity_rank = {
-        "NONE": 0,
-        "SAFE": 0,
-        "LOW": 1,
-        "MEDIUM": 2,
-        "HIGH": 3,
-    }
-
-    highest_threat = "SAFE"
-
-    threat_count = 0
-
-    # --------------------------------------------------------
-    # Process detections
-    # --------------------------------------------------------
-
-    for detection in result[
-        "detections"
-    ]:
-
-        class_name = (
-            detection[
-                "class_name"
-            ]
-        )
-
-        (
-            is_threat,
-            severity,
-            message,
-        ) = classify_threat(
-            class_name
-        )
-
-        if is_threat:
-
-            threat_count += 1
-
-        current_rank = (
-            severity_rank.get(
-                severity,
-                0,
-            )
-        )
-
-        highest_rank = (
-            severity_rank.get(
-                highest_threat,
-                0,
-            )
-        )
-
-        if current_rank > highest_rank:
-
-            highest_threat = severity
-
-        final_detections.append(
-            {
-                **detection,
-                "is_threat":
-                    is_threat,
-                "threat_level":
-                    severity,
-                "message":
-                    message,
-                "display_name":
-                    class_name.title(),
-            }
-        )
-
-    # --------------------------------------------------------
-    # Save threat screenshot
-    # --------------------------------------------------------
-
-    snapshot = save_threat_snapshot(
-        image_bytes,
-        final_detections,
-    )
-
-    # --------------------------------------------------------
-    # Build alert
-    # --------------------------------------------------------
-
-    threat_alert = None
-
-    if snapshot is not None:
-
-        threat_alert = {
-            "triggered": True,
-            "object":
-                snapshot["object"],
-            "threat_level":
-                snapshot[
-                    "threat_level"
-                ],
-            "confidence":
-                float(
-                    snapshot[
-                        "confidence"
-                    ]
-                ),
-            "snapshot_url":
-                snapshot[
-                    "snapshot_url"
-                ],
-            "filename":
-                snapshot[
-                    "filename"
-                ],
-            "created_at":
-                snapshot[
-                    "created_at"
-                ],
-            "message":
-                (
-                    "Potential threat detected. "
-                    "Threat snapshot saved."
-                ),
-        }
-
-    return {
-        "width":
-            result["width"],
-
-        "height":
-            result["height"],
-
-        "detections":
-            final_detections,
-
-        "threat_count":
-            threat_count,
-
-        "highest_threat":
-            highest_threat,
-
-        "threat_alert":
-            threat_alert,
+        "width": int(frame.shape[1]),
+        "height": int(frame.shape[0]),
+        "detections": final_detections,
+        "threat_count": sum(bool(item.get("is_threat")) for item in detections),
+        "highest_threat": "HIGH" if any(item.get("is_threat") for item in detections) else "SAFE",
+        "threat_alert": alerts[0] if alerts else None,
+        "threat_alerts": alerts,
     }

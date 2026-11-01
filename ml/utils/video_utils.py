@@ -2,6 +2,7 @@
 Video I/O utilities. Streaming-friendly (no full-video load into RAM).
 """
 import os
+import subprocess
 import cv2
 from dataclasses import dataclass
 
@@ -59,13 +60,54 @@ def frame_generator(path: str):
         cap.release()
 
 
-def make_video_writer(output_path: str, fps: float, width: int, height: int) -> cv2.VideoWriter:
+class BrowserVideoWriter:
+    """Pipe OpenCV BGR frames into H.264 so generated MP4s play in browsers."""
+
+    def __init__(self, output_path: str, fps: float, width: int, height: int):
+        try:
+            from imageio_ffmpeg import get_ffmpeg_exe
+        except ImportError as exc:
+            raise RuntimeError(
+                "Install the backend requirements to encode browser-playable H.264 video."
+            ) from exc
+
+        command = [
+            get_ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "rawvideo", "-pix_fmt", "bgr24",
+            "-video_size", f"{width}x{height}", "-framerate", str(fps),
+            "-i", "pipe:0", "-an", "-c:v", "libx264", "-preset", "veryfast",
+            "-crf", "23", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+            safe_path(output_path),
+        ]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self.process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, creationflags=creationflags,
+        )
+        self.width = width
+        self.height = height
+
+    def isOpened(self) -> bool:
+        return self.process.poll() is None
+
+    def write(self, frame) -> None:
+        if not self.isOpened() or self.process.stdin is None:
+            raise RuntimeError("H.264 video encoder stopped before writing all frames.")
+        if frame.shape[:2] != (self.height, self.width):
+            raise ValueError("Annotated frame dimensions changed during video encoding.")
+        self.process.stdin.write(frame.tobytes())
+
+    def release(self) -> None:
+        if self.process.stdin and not self.process.stdin.closed:
+            self.process.stdin.close()
+        return_code = self.process.wait(timeout=300)
+        if return_code:
+            raise RuntimeError(f"H.264 video encoding failed (ffmpeg exit {return_code}).")
+
+
+def make_video_writer(output_path: str, fps: float, width: int, height: int):
     safe_output_path = safe_path(output_path)
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    writer = cv2.VideoWriter(safe_output_path, fourcc, fps, (width, height))
-    if not writer.isOpened():
-        raise IOError(f"Failed to open video writer for: {safe_output_path}")
-    return writer
+    return BrowserVideoWriter(safe_output_path, fps, width, height)
 
 
 def safe_path(path: str) -> str:

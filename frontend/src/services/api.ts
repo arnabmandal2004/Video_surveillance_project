@@ -5,7 +5,9 @@ import {
     AnalysisReport,
     AnalysisStatus,
     LiveDetectionResponse,
+    VideoListResponse,
 } from "../types";
+import { toast } from "react-toastify";
 
 
 const API_BASE =
@@ -14,32 +16,56 @@ const API_BASE =
         "http://localhost:8000"
     ).replace(/\/$/, "");
 
+const recentErrorToasts = new Map<string, number>();
+
+function showErrorToast(key: string, message: string) {
+    const now = Date.now();
+    if ((recentErrorToasts.get(key) ?? 0) > now) return;
+    recentErrorToasts.set(key, now + 10_000);
+    toast.error(message, { toastId: key });
+}
+
 
 async function request<T>(
     path: string,
     options?: RequestInit
 ): Promise<T> {
 
-    const response = await fetch(
-        `${API_BASE}${path}`,
-        options
-    );
-
-    if (!response.ok) {
-
-        const text =
-            await response.text();
-
-        throw new Error(
-            `API error ${response.status}: ${text}`
-        );
+    let response: Response;
+    try {
+        response = await fetch(`${API_BASE}${path}`, options);
+    } catch {
+        const message = "Cannot reach SentinelAI. Check that the backend is running and MongoDB Atlas is configured.";
+        showErrorToast("sentinel-api-unreachable", message);
+        throw new Error(message);
     }
 
+    if (!response.ok) {
+        const text = await response.text();
+        let message = `Request failed (${response.status}).`;
+        try {
+            const body = JSON.parse(text) as { detail?: unknown };
+            if (typeof body.detail === "string") message = body.detail;
+            else if (Array.isArray(body.detail)) {
+                message = body.detail.map((issue: { msg?: string }) => issue.msg ?? "Invalid request").join(". ");
+            }
+        } catch {
+            if (text && text.length < 240) message = text;
+        }
+        showErrorToast(`sentinel-api-${response.status}-${path}`, message);
+        throw new Error(message);
+    }
+
+    if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
 }
 
 
 export const api = {
+
+    getBackendHealth: (): Promise<{ status: string }> => {
+        return request<{ status: string }>("/");
+    },
 
     // ========================================================
     // VIDEO
@@ -88,6 +114,26 @@ export const api = {
         );
     },
 
+    getVideos: (skip = 0, limit = 20, status?: Video["status"]): Promise<VideoListResponse> => {
+        const query = new URLSearchParams({ skip: String(skip), limit: String(limit) });
+        if (status) query.set("status", status);
+        return request<VideoListResponse>(`/api/videos?${query.toString()}`);
+    },
+
+    getLatestVideo: async (): Promise<Video | null> => {
+        const result = await request<VideoListResponse>("/api/videos?skip=0&limit=1");
+        return result.items[0] ?? null;
+    },
+
+    getCurrentVideo: async (): Promise<Video | null> => {
+        const result = await request<VideoListResponse>("/api/videos?skip=0&limit=100");
+        const savedId = Number(localStorage.getItem("sentinelai_last_video_id"));
+        const selected = result.items.find(item => item.id === savedId) ?? result.items[0] ?? null;
+        if (selected) localStorage.setItem("sentinelai_last_video_id", String(selected.id));
+        else localStorage.removeItem("sentinelai_last_video_id");
+        return selected;
+    },
+
 
     getVideoReport: (
         videoId: number
@@ -109,12 +155,15 @@ export const api = {
     },
 
 
-    getAlerts: (): Promise<AlertItem[]> => {
+    getAlerts: (videoId?: number): Promise<AlertItem[]> => {
 
         return request<AlertItem[]>(
-            "/api/alerts"
+            videoId ? `/api/alerts?video_id=${videoId}` : "/api/alerts"
         );
     },
+
+    sendTestAlertEmail: (): Promise<{ status: string; recipient: string; message: string }> =>
+        request("/api/alerts/test-email", { method: "POST" }),
 
 
     getEvents: (): Promise<EventItem[]> => {
@@ -129,22 +178,7 @@ export const api = {
         videoId: number
     ): Promise<void> => {
 
-        const response = await fetch(
-            `${API_BASE}/api/videos/${videoId}`,
-            {
-                method: "DELETE",
-            }
-        );
-
-        if (!response.ok) {
-
-            const text =
-                await response.text();
-
-            throw new Error(
-                `Delete failed ${response.status}: ${text}`
-            );
-        }
+        await request(`/api/videos/${videoId}`, { method: "DELETE" });
     },
 
 
@@ -157,6 +191,12 @@ export const api = {
     ): string => {
 
         return `${API_BASE}/generated/${videoId}_annotated.mp4`;
+    },
+
+    getVideoPreviewUrl: (
+        videoId: number
+    ): string => {
+        return `${API_BASE}/api/videos/${videoId}/preview`;
     },
 
 

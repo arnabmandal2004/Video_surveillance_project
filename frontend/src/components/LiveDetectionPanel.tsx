@@ -5,6 +5,7 @@ import {
 } from "react";
 
 import { api } from "../services/api";
+import { toast } from "react-toastify";
 
 import {
     LiveDetection,
@@ -152,6 +153,11 @@ export default function LiveDetectionPanel() {
         } catch (err) {
 
             console.error(err);
+
+            toast.error(
+                err instanceof Error ? err.message : "Unable to access webcam.",
+                { toastId: "sentinel-camera-start-error" }
+            );
 
             setError(
                 err instanceof Error
@@ -412,6 +418,14 @@ export default function LiveDetectionPanel() {
                 setAlertVisible(
                     true
                 );
+
+                const emailStatus = newAlert.email?.sent
+                    ? "An evidence image was emailed to the configured recipient."
+                    : `The image was saved, but email delivery failed. ${newAlert.email?.reason ?? "Check the email settings."}`;
+                toast.warning(`Potential safety concern detected. ${emailStatus}`, {
+                    toastId: `live-alert-${newAlert.filename}`,
+                    autoClose: 9000,
+                });
 
 
                 /*
@@ -720,7 +734,7 @@ export default function LiveDetectionPanel() {
                                         "15px",
                                 }}
                             >
-                                {threatAlert.object.toUpperCase()}
+                                {threatAlert.object.replace(/_/g, " ").toUpperCase()}
                                 {" • "}
                                 {threatAlert.threat_level}
                                 {" • "}
@@ -738,7 +752,7 @@ export default function LiveDetectionPanel() {
                                         0.9,
                                 }}
                             >
-                                Screenshot automatically saved.
+                                {threatAlert.message}
                             </div>
 
                         </div>
@@ -1126,7 +1140,7 @@ export default function LiveDetectionPanel() {
                                         "13px",
                                 }}
                             >
-                                {threatAlert.object}
+                                {threatAlert.object.replace(/_/g, " ")}
                                 {" • "}
                                 {threatAlert.threat_level}
                                 {" • "}

@@ -15,7 +15,7 @@ Annotated video
     ↓
 JSON report
     ↓
-SQLite events / alerts
+MongoDB Atlas events / alerts
 """
 
 import json
@@ -68,15 +68,13 @@ from ml.utils import (
     video_utils,
 )
 
-from app.database import (
-    SessionLocal,
-)
-
-from app import models
+from app import repository
 
 from app.config import (
     GENERATED_DIR,
 )
+from app.services.threat_detection_service import get_threat_engine
+from ml.tracking.tracker import Tracker
 
 
 # ============================================================
@@ -140,8 +138,6 @@ def run_analysis(
     No manually drawn polygon.
     """
 
-    db = SessionLocal()
-
     video = None
 
     try:
@@ -150,23 +146,17 @@ def run_analysis(
         # FIND VIDEO
         # ====================================================
 
-        video = (
-            db.query(
-                models.Video
-            )
-            .filter(
-                models.Video.id
-                == video_id
-            )
-            .first()
-        )
+        video = repository.get_video(video_id)
 
         if not video:
             return
 
-        video.status = "processing"
-
-        db.commit()
+        # Re-analysis replaces this video's previous event/alert rows so that
+        # changed detection policy does not leave stale critical verdicts in
+        # the UI alongside the new, review-needed results.
+        repository.delete_events(video_id)
+        repository.delete_alerts(video_id)
+        repository.update_video(video_id, status="processing", analysis_error=None)
 
         # ====================================================
         # OUTPUT PATHS
@@ -212,12 +202,50 @@ def run_analysis(
         )
 
         # ====================================================
-        # RUN TRACKING
+        # RUN TRACKING + THREAT POLICY
         # ====================================================
+
+        threat_engine = get_threat_engine()
+        video_source = f"video-{video_id}"
+        threat_engine.reset_stream(video_source)
+        shooting_range_detected = threat_engine.scan_expected_range_in_video(
+            video_path, video_source
+        )
+        threat_events = []
+
+        def inspect_frame(frame, frame_idx, timestamp):
+            detections = threat_engine.process_frame(
+                frame, timestamp, video_source
+            )
+            for detection in detections:
+                if not detection.get("is_threat"):
+                    continue
+                snapshot = threat_engine.record_incident(
+                    frame, detection, timestamp, video_source
+                )
+                if snapshot:
+                    threat_events.append({
+                        "event_type": f"threat_{detection['label']}",
+                        "track_id": None,
+                        "timestamp": float(timestamp),
+                        # A detector match is an alert for human review, not a
+                        # verified hostile intent or contextual threat finding.
+                        "severity": "warning",
+                        "confidence": float(detection["confidence"]),
+                        "message": (
+                            f"Potential {detection['label']} detection; context not verified "
+                            f"(model scene: {detection.get('context', 'unknown')}); "
+                            f"snapshot={snapshot['snapshot_url']}; email_sent={snapshot['email']['sent']}"
+                        ),
+                    })
+            return detections
+
+        tracker = Tracker(frame_callback=inspect_frame)
 
         tracks, events = (
             engine.run_on_video(
                 video_path,
+                tracker=tracker,
                 output_video_path=str(
                     output_video_path
                 ),
@@ -226,6 +254,12 @@ def run_analysis(
                 ),
             )
         )
+        events.extend(threat_events)
+
+        # EventEngine writes its JSON before returning. Rewrite it now so the
+        # recorded-video event feed includes the threat events just appended.
+        with open(output_events_path, "w", encoding="utf-8") as event_file:
+            json.dump(events, event_file, indent=2)
 
         # ====================================================
         # TRACK STATISTICS
@@ -361,7 +395,7 @@ def run_analysis(
                 video_id,
 
             "filename":
-                video.filename,
+                video["filename"],
 
             "status":
                 "completed",
@@ -405,26 +439,16 @@ def run_analysis(
                     ),
             },
 
-            "objects": {
-                "unique_objects_by_class":
-                    unique_objects_by_class,
-
-                "track_observations_by_class":
-                    dict(
-                        observation_counts
-                    ),
+            "context_assessment": {
+                "expected_shooting_range_detected": shooting_range_detected,
+                "method": "Persistent range-specific tire-backstop prompt across sampled frames",
             },
 
-            "summary": {
-                "persons":
-                    len(
-                        person_track_ids
-                    ),
-
-                "vehicles":
-                    len(
-                        vehicle_track_ids
-                    ),
+            "objects": {
+                # COCO labels from this general tracker are not validated for
+                # security scenes, so do not present them as reliable counts.
+                "unique_objects_by_class": {},
+                "track_observations_by_class": {},
             },
 
             "events":
@@ -488,23 +512,8 @@ def run_analysis(
         # CLEAR OLD EVENTS / ALERTS
         # ====================================================
 
-        db.query(
-            models.Event
-        ).filter(
-            models.Event.video_id
-            == video_id
-        ).delete(
-            synchronize_session=False
-        )
-
-        db.query(
-            models.Alert
-        ).filter(
-            models.Alert.video_id
-            == video_id
-        ).delete(
-            synchronize_session=False
-        )
+        repository.delete_events(video_id)
+        repository.delete_alerts(video_id)
 
         # ====================================================
         # SAVE EVENTS
@@ -512,88 +521,19 @@ def run_analysis(
 
         for event in events:
 
-            event_row = models.Event(
-                video_id=video_id,
-
-                event_type=event[
-                    "event_type"
-                ],
-
-                track_id=event.get(
-                    "track_id"
-                ),
-
-                timestamp=float(
-                    event.get(
-                        "timestamp",
-                        0.0,
-                    )
-                ),
-
-                severity=event.get(
-                    "severity",
-                    "warning",
-                ),
-
-                confidence=float(
-                    event.get(
-                        "confidence",
-                        0.0,
-                    )
-                ),
-
-                message=event.get(
-                    "message"
-                ),
-            )
-
-            db.add(
-                event_row
-            )
-
-            alert_row = models.Alert(
-                video_id=video_id,
-
-                type=event[
-                    "event_type"
-                ],
-
-                severity=event.get(
-                    "severity",
-                    "warning",
-                ),
-
-                timestamp=float(
-                    event.get(
-                        "timestamp",
-                        0.0,
-                    )
-                ),
-
-                track_id=event.get(
-                    "track_id"
-                ),
-
-                status="active",
-            )
-
-            db.add(
-                alert_row
-            )
+            repository.create_event(video_id, event)
+            repository.create_alert(video_id, event)
 
         # ====================================================
         # COMPLETE
         # ====================================================
 
-        video.status = "completed"
-
-        video.annotated_video_path = (
-            str(
-                output_video_path
-            )
+        repository.update_video(
+            video_id,
+            status="completed",
+            annotated_video_path=str(output_video_path),
+            analysis_error=None,
         )
-
-        db.commit()
 
         print(
             "=" * 60
@@ -625,13 +565,8 @@ def run_analysis(
         )
 
         print(
-            f"Persons: "
-            f"{len(person_track_ids)}"
-        )
-
-        print(
-            f"Vehicles: "
-            f"{len(vehicle_track_ids)}"
+            "Expected shooting range detected: "
+            f"{shooting_range_detected}"
         )
 
         print(
@@ -656,13 +591,15 @@ def run_analysis(
     except Exception:
 
         if video is not None:
-
-            video.status = "failed"
-
-            db.commit()
+            try:
+                repository.delete_events(video_id)
+                repository.delete_alerts(video_id)
+                repository.update_video(
+                    video_id,
+                    status="failed",
+                    analysis_error="Analysis failed. Check the backend log for details.",
+                )
+            except Exception:
+                pass
 
         raise
-
-    finally:
-
-        db.close()

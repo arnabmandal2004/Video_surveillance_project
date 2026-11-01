@@ -66,6 +66,7 @@ class Tracker:
         conf: float = None,
         iou: float = None,
         device: str = None,
+        frame_callback=None,
     ):
 
         self.model_path = (
@@ -94,6 +95,7 @@ class Tracker:
             device
             or config.DEVICE
         )
+        self.frame_callback = frame_callback
 
         print(
             "[SentinelAI] Loading model:",
@@ -237,11 +239,33 @@ class Tracker:
             # Write annotated frame
             # ------------------------------------------------
 
+            frame_annotations = []
+            if self.frame_callback is not None:
+                frame_annotations = self.frame_callback(
+                    result.orig_img, frame_idx, timestamp
+                ) or []
+
             if writer is not None:
 
                 annotated = (
                     result.plot()
                 )
+
+                # Threat detections come from dedicated weapon/action
+                # models and are layered over the tracking visualization.
+                import cv2
+                for item in frame_annotations:
+                    x1, y1, x2, y2 = [int(v) for v in item["bbox"]]
+                    cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 0, 255), 3)
+                    cv2.putText(
+                        annotated,
+                        f"THREAT: {item['label']} ({item['confidence']:.2f})",
+                        (x1, max(20, y1 - 8)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.65,
+                        (0, 0, 255),
+                        2,
+                    )
 
                 writer.write(
                     annotated

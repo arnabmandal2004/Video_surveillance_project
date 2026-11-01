@@ -20,7 +20,6 @@ env/
 
 .env
 .env.*
-!.env.example
 
 # ============================================================
 # Database
@@ -66,8 +65,14 @@ outputs/tracking/*
 
 *.pt
 *.pth
+*.pth.tar
 *.onnx
 *.weights
+
+# Generated training plots and sample frames (keep CSV/YAML summaries)
+ml/models/training_runs/**/*.png
+ml/models/training_runs/**/*.jpg
+ml/models/training_runs/**/*.jpeg
 
 # ============================================================
 # Frontend
@@ -104,6 +109,14 @@ desktop.ini
 *.temp
 
 # Dataset
-data/raw/
-data/processed/
-data/samples/
+data/
+
+# Local training/evaluation runs and workspace screenshots
+runs/
+/1.png
+/image.png
+/image1.png
+
+# Test and coverage artifacts
+.coverage
+htmlcov/

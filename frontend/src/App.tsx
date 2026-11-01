@@ -15,12 +15,23 @@ import Events from "./pages/Events";
 import Analytics from "./pages/Analytics";
 import Reports from "./pages/Reports";
 import Settings from "./pages/Settings";
+import { ToastContainer } from "react-toastify";
 
 import "./styles.css";
+import "react-toastify/dist/ReactToastify.css";
 
 function App() {
     return (
         <BrowserRouter>
+            <ToastContainer
+                position="top-right"
+                autoClose={4500}
+                newestOnTop
+                closeOnClick
+                pauseOnFocusLoss
+                draggable
+                theme="colored"
+            />
             <Routes>
                 <Route element={<Layout />}>
                     <Route

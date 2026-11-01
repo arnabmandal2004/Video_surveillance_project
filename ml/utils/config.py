@@ -123,7 +123,18 @@ elif TRAINED_VISDRONE_MODEL.exists():
     )
 
 else:
-    MODEL_PATH = "yolo11n.pt"
+    LOCAL_COCO_MODEL = (
+        BASE_DIR
+        / "ml"
+        / "models"
+        / "threat"
+        / "yolo11n.pt"
+    )
+    MODEL_PATH = (
+        str(LOCAL_COCO_MODEL)
+        if LOCAL_COCO_MODEL.exists()
+        else "yolo11n.pt"
+    )
 
 
 # ============================================================
@@ -225,25 +236,6 @@ LOITERING_DISTANCE = float(
         "LOITERING_DISTANCE",
         40.0,
     )
-)
-
-
-# ============================================================
-# DATABASE
-# ============================================================
-
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    (
-        "sqlite:///"
-        + str(
-            (
-                BASE_DIR
-                / "backend"
-                / "sentinel.db"
-            ).as_posix()
-        )
-    ),
 )
 
 
