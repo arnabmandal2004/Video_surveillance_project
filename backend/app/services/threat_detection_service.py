@@ -53,6 +53,12 @@ SPECIALIST_WEAPON_CONFIDENCE = 0.20
 SPECIALIST_CONFIRMED_CONFIDENCE = 0.55
 SPECIALIST_MAX_BOX_AREA_RATIO = 0.50
 UNCONFIRMED_WEAPON_CONFIDENCE = 0.55
+# A knife or pair of scissors should be localized as an object, not as a large
+# region of the scene. Broad boxes commonly occur when the detector mistakes
+# fan blades, furniture edges, or other long shapes for a sharp object.
+SHARP_OBJECT_MAX_BOX_AREA_RATIO = 0.12
+SHARP_OBJECT_MAX_BOX_WIDTH_RATIO = 0.55
+SHARP_OBJECT_MAX_BOX_HEIGHT_RATIO = 0.60
 RANGE_CONTEXT_CONFIDENCE = 0.35
 RANGE_EVIDENCE_CONFIDENCE = 0.10
 ACTION_PROMPT_CONFIDENCE = 0.65
@@ -487,6 +493,35 @@ class ThreatEngine:
                 suppressed_sharp_matches.add(id(loser))
         found = [item for item in found if id(item) not in suppressed_sharp_matches]
 
+        # Do not turn a broad scene/fixture match into a sharp-object alert.
+        # Ceiling fans are a known ambiguous visual pattern: their long blades
+        # can be labeled as knives or scissors, often with an implausibly large
+        # box. Keep such matches visible for an operator, but prevent them from
+        # being overlaid as confirmed threats or triggering an email.
+        frame_height, frame_width = frame.shape[:2]
+        frame_area = max(1.0, float(frame_width * frame_height))
+        for item in found:
+            if item["label"] not in {"knife", "scissors"}:
+                continue
+            x1, y1, x2, y2 = item["bbox"]
+            box_width = max(0.0, x2 - x1)
+            box_height = max(0.0, y2 - y1)
+            box_area_ratio = (box_width * box_height) / frame_area
+            if (
+                box_area_ratio > SHARP_OBJECT_MAX_BOX_AREA_RATIO
+                or box_width / max(1.0, frame_width) > SHARP_OBJECT_MAX_BOX_WIDTH_RATIO
+                or box_height / max(1.0, frame_height) > SHARP_OBJECT_MAX_BOX_HEIGHT_RATIO
+            ):
+                item.update(
+                    label="possible_sharp_object",
+                    review_only=True,
+                    display_label="Possible sharp object — review",
+                    review_reason=(
+                        "The model match covers an unusually large part of the image; "
+                        "it may be a fixed object or scene feature."
+                    ),
+                )
+
         # A generic "weapon in hand" prompt can overlap a more specific item.
         # Keep the specific class when both models prompts identify the same region.
         return [
@@ -570,7 +605,10 @@ class ThreatEngine:
                     is_threat=False,
                     severity="REVIEW",
                     context=scene[0],
-                    message="A weapon detector returned a low-confidence match without independent class confirmation.",
+                    message=item.get(
+                        "review_reason",
+                        "A possible weapon match needs operator confirmation before it is treated as a threat.",
+                    ),
                 )
                 classified.append(item)
                 continue
