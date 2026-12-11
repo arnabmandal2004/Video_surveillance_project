@@ -212,8 +212,15 @@ def run_analysis(
             video_path, video_source
         )
         threat_events = []
+        scene_samples: list[tuple[str, float]] = []
+        expected_use_observations: set[tuple[str, str]] = set()
+        last_scene_sample_at = -2.0
 
         def inspect_frame(frame, frame_idx, timestamp):
+            nonlocal last_scene_sample_at
+            if timestamp - last_scene_sample_at >= 2.0:
+                scene_samples.append(threat_engine.classify_scene(frame))
+                last_scene_sample_at = timestamp
             detections = threat_engine.process_frame(
                 frame,
                 timestamp,
@@ -221,6 +228,11 @@ def run_analysis(
                 include_non_threats=True,
             )
             for detection in detections:
+                if detection.get("severity") == "SAFE":
+                    expected_use_observations.add((
+                        str(detection.get("label", "object")),
+                        str(detection.get("context", "unknown")),
+                    ))
                 if not detection.get("is_threat"):
                     detection["display_state"] = (
                         "REVIEW"
@@ -328,6 +340,50 @@ def run_analysis(
             event["event_type"]
             for event in events
         )
+
+        scene_counts = Counter(label for label, _ in scene_samples)
+        scene_confidences: dict[str, list[float]] = {}
+        for label, confidence in scene_samples:
+            scene_confidences.setdefault(label, []).append(confidence)
+        leading_scenes = [
+            {
+                "label": label,
+                "frames": count,
+                "share": count / len(scene_samples) if scene_samples else 0.0,
+                "mean_confidence": sum(scene_confidences[label]) / len(scene_confidences[label]),
+            }
+            for label, count in scene_counts.most_common(3)
+        ]
+        dominant_scene = leading_scenes[0] if leading_scenes else None
+        scene_consistent = bool(
+            dominant_scene
+            and len(scene_samples) >= 3
+            and dominant_scene["share"] >= 0.67
+        )
+        reported_scene = dominant_scene["label"] if scene_consistent and dominant_scene else "unclear scene"
+        scene_explanation = (
+            f"The scene looks like {dominant_scene['label'].title()}; it was the leading match in "
+            f"{dominant_scene['frames']} of {len(scene_samples)} sampled frames."
+            if scene_consistent and dominant_scene
+            else (
+                f"Scene results varied across {len(scene_samples)} selected frames. "
+                f"The leading guess appeared in {round(dominant_scene['share'] * 100)}% of them, "
+                "so the exact setting is unclear."
+                if dominant_scene
+                else "No scene samples were available for this video."
+            )
+        )
+        expected_use_contexts = [
+            {"item": item, "scene": scene}
+            for item, scene in sorted(expected_use_observations)
+        ]
+        expected_use_verified = shooting_range_detected or bool(expected_use_contexts)
+        if shooting_range_detected:
+            context_note = "The video includes clues associated with a shooting range. This is context for review, not proof about intent."
+        elif expected_use_contexts:
+            context_note = "The scene appears to match a common setting for the detected item. This clue is not proof that the item is safe."
+        else:
+            context_note = "No setting match was found for the flagged item. This does not by itself mean a threat is present; review the item and surrounding activity."
 
         # ====================================================
         # VIDEO INFORMATION
@@ -450,7 +506,17 @@ def run_analysis(
 
             "context_assessment": {
                 "expected_shooting_range_detected": shooting_range_detected,
-                "method": "Persistent range-specific tire-backstop prompt across sampled frames",
+                "expected_use_context_verified": expected_use_verified,
+                "expected_use_contexts": expected_use_contexts,
+                "scene": reported_scene,
+                "scene_consistent": scene_consistent,
+                "scene_explanation": scene_explanation,
+                "scene_confidence": dominant_scene["mean_confidence"] if scene_consistent and dominant_scene else 0.0,
+                "scene_share": dominant_scene["share"] if dominant_scene else 0.0,
+                "sampled_frames": len(scene_samples),
+                "leading_scenes": leading_scenes,
+                "explanation": context_note,
+                "method": "Places365 scene classification sampled every two seconds; expected-use verification separately checks persistent shooting-range backstop evidence",
             },
 
             "objects": {

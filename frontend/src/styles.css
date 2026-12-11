@@ -146,6 +146,24 @@ button { cursor: pointer; }
 .class-copy small { color: #514d44; font-family: 'Space Mono',monospace; font-size: 7px; text-transform: uppercase; }
 .class-rank { margin-left: auto; align-self: flex-start; font-family: 'Space Mono',monospace; color: #716c61; font-size: 7px; }
 .empty-inline { padding: 13px 0 3px; color: #696459; font-size: 10px; }
+.scene-assessment { margin-top: 12px; padding: 14px; border: 2px solid var(--ink); background: #fffdf8; box-shadow: 4px 4px 0 var(--ink); color: var(--ink); }
+.scene-assessment-top { display: flex; align-items: center; gap: 12px; }
+.scene-assessment-mark { width: 34px; height: 34px; flex: 0 0 34px; display: grid; place-items: center; border: 2px solid var(--ink); background: #a9e58d; font-size: 20px; font-weight: 800; }
+.scene-assessment-copy { min-width: 0; display: grid; gap: 3px; }
+.scene-assessment-kicker { color: #49453e; font-family: 'Space Mono',monospace; font-size: 7px; letter-spacing: .04em; }
+.scene-assessment-copy strong { color: var(--ink); font-family: 'Space Grotesk',sans-serif; font-size: 16px; text-transform: capitalize; }
+.scene-assessment-copy p,.scene-assessment-explanation { margin: 0; color: #292721; font-size: 10px; line-height: 1.55; }
+.scene-context-status { margin-left: auto; align-self: flex-start; padding: 5px 7px; border: 1px solid var(--ink); font-family: 'Space Mono',monospace; font-size: 7px; white-space: nowrap; }
+.scene-context-status.verified { background: #a9e58d; }
+.scene-context-status.unverified { background: #ffe95b; }
+.scene-alternatives { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0 8px 46px; color: #49453e; font-family: 'Space Mono',monospace; font-size: 7px; }
+.scene-chip { padding: 4px 6px; border: 1px solid var(--ink); color: var(--ink); background: #f4f0e5; }
+.scene-assessment-explanation { margin-top: 10px; }
+.scene-assessment-method { display: block; margin-top: 8px; color: #49453e; font-family: 'Space Mono',monospace; font-size: 7px; line-height: 1.5; }
+.scene-assessment-unavailable { display: flex; align-items: flex-start; gap: 11px; }
+.scene-assessment-unavailable .scene-assessment-mark { background: #ff9cbe; }
+.scene-assessment-unavailable .scene-assessment-copy strong { font-size: 13px; }
+@media (max-width: 560px) { .scene-assessment-top { align-items: flex-start; flex-wrap: wrap; } .scene-context-status { margin-left: 46px; } .scene-alternatives { margin-left: 0; } }
 .dashboard-footnote { padding: 1px; display: flex; justify-content: space-between; gap: 12px; color: #645f54; font-family: 'Space Mono',monospace; font-size: 7px; text-transform: uppercase; }
 .dashboard-footnote a { font-size: 8px; }
 .empty-state { min-height: 210px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 9px; text-align: center; }
@@ -261,7 +279,7 @@ button { cursor: pointer; }
 .mini-metric { min-height: 75px; padding: 12px; }
 .mini-metric .metric-info > strong { font-size: 20px; }
 .event-table { display: grid; }
-.event-table-head, .event-table-row { display: grid; grid-template-columns: minmax(180px,1.6fr) minmax(50px,.5fr) minmax(90px,.8fr) minmax(80px,.65fr); align-items: center; gap: 11px; }
+.event-table-head, .event-table-row { display: grid; grid-template-columns: minmax(180px,1.8fr) minmax(90px,.8fr) minmax(105px,.8fr); align-items: center; gap: 11px; }
 .event-table-head { min-height: 29px; border-bottom: 2px solid var(--ink); font-family: 'Space Mono',monospace; color: #4d493f; font-size: 7px; font-weight: 700; letter-spacing: .5px; }
 .event-table-row { min-height: 56px; border-bottom: 1px dashed #a09b90; }
 .event-table-row:last-child { border-bottom: 0; }
@@ -350,7 +368,7 @@ button { cursor: pointer; }
     .content-grid { grid-template-columns: 1fr; gap: 0; }
     .upload-row { flex-direction: column; }
     .analyze-button { width: 100%; }
-    .event-table-head, .event-table-row { grid-template-columns: minmax(105px,1.35fr) 37px 69px 61px; gap: 5px; }
+    .event-table-head, .event-table-row { grid-template-columns: minmax(105px,1.5fr) 69px 72px; gap: 5px; }
     .event-table-head { font-size: 6px; }
     .table-event-name { gap: 5px; }
     .table-event-name .activity-symbol { width: 20px; height: 20px; }

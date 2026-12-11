@@ -50,6 +50,8 @@ THREAT_CONFIDENCE = 0.18
 # scores for large everyday objects. Temporal confirmation filters flicker.
 OBJECT_PROMPT_CONFIDENCE = 0.25
 SPECIALIST_WEAPON_CONFIDENCE = 0.20
+SPECIALIST_CONFIRMED_CONFIDENCE = 0.55
+SPECIALIST_MAX_BOX_AREA_RATIO = 0.50
 UNCONFIRMED_WEAPON_CONFIDENCE = 0.55
 RANGE_CONTEXT_CONFIDENCE = 0.35
 RANGE_EVIDENCE_CONFIDENCE = 0.10
@@ -228,10 +230,8 @@ class ThreatEngine:
         self._state(source)["shooting_range_detected"] = found
         return found
 
-    def _scene(self, frame: np.ndarray, timestamp: float, source: str) -> tuple[str, float]:
-        state = self._state(source)
-        if timestamp - state["last_scene_at"] < 2.0:
-            return state["cached_scene"]
+    def classify_scene(self, frame: np.ndarray) -> tuple[str, float]:
+        """Return the top Places365 scene label and score for one frame."""
         height, width = frame.shape[:2]
         scale = 256 / min(height, width)
         resized = cv2.resize(frame, (max(224, round(width * scale)), max(224, round(height * scale))))
@@ -244,6 +244,13 @@ class ThreatEngine:
             probs = torch.softmax(logits, dim=1)[0]
             confidence, idx = probs.max(dim=0)
         label = self.scene_labels[int(idx)][1].replace("_", " ") if int(idx) < len(self.scene_labels) else "unknown"
+        return label, float(confidence)
+
+    def _scene(self, frame: np.ndarray, timestamp: float, source: str) -> tuple[str, float]:
+        state = self._state(source)
+        if timestamp - state["last_scene_at"] < 2.0:
+            return state["cached_scene"]
+        label, confidence = self.classify_scene(frame)
         state["cached_scene"] = (label, float(confidence))
         state["last_scene_at"] = timestamp
         return state["cached_scene"]
@@ -360,12 +367,45 @@ class ThreatEngine:
                 if label not in {"gun", "knife"}:
                     continue
                 confidence = float(box.conf.item())
+                bbox = [float(v) for v in box.xyxy[0].tolist()]
+                box_area = max(0.0, bbox[2] - bbox[0]) * max(0.0, bbox[3] - bbox[1])
+                frame_area = max(1.0, float(frame.shape[0] * frame.shape[1]))
+                # A box covering most of a frame is a known failure mode on
+                # dark, low-contrast footage. It is not a usable weapon
+                # localization and must never become a threat alert.
+                if box_area / frame_area > SPECIALIST_MAX_BOX_AREA_RATIO:
+                    continue
+                same_class_world_match = any(
+                    item.get("detector") == "open_vocabulary"
+                    and item.get("target_type") == "object"
+                    and item["label"] == label
+                    and item["confidence"] >= OBJECT_PROMPT_CONFIDENCE
+                    and self._box_iou(item["bbox"], bbox) >= 0.15
+                    for item in found
+                )
+                if confidence < SPECIALIST_CONFIRMED_CONFIDENCE and not same_class_world_match:
+                    # Retain a localized weak match for operator review, but
+                    # intentionally omit its guessed class. This avoids
+                    # presenting a knife as a confirmed gun (or vice versa).
+                    found.append({
+                        "label": "weapon",
+                        "candidate_label": label,
+                        "model_prompt": f"unconfirmed specialist {label} match",
+                        "target_type": "object",
+                        "confidence": confidence,
+                        "bbox": bbox,
+                        "prompt_action": False,
+                        "detector": "specialist_review",
+                        "review_only": True,
+                        "display_label": "Possible weapon — review",
+                    })
+                    continue
                 candidate = {
                     "label": label,
                     "model_prompt": f"Hugging Face specialist {label} detector",
                     "target_type": "object",
                     "confidence": confidence,
-                    "bbox": [float(v) for v in box.xyxy[0].tolist()],
+                    "bbox": bbox,
                     "prompt_action": False,
                     "detector": "specialist",
                 }
@@ -378,6 +418,42 @@ class ThreatEngine:
                     found.append(candidate)
                 elif confidence > overlapping["confidence"]:
                     found[found.index(overlapping)] = candidate
+
+        # Combine independent, spatially consistent evidence: a localized
+        # specialist weapon box plus an open-vocabulary prompt describing a
+        # person holding that same class. Person-level language matches by
+        # themselves remain review-only; this promotion requires a small
+        # object box at useful confidence and the object center inside the
+        # matching person's box.
+        promoted_person_matches: set[int] = set()
+        for item in found:
+            if not item.get("review_only") or item.get("detector") != "specialist_review":
+                continue
+            candidate_label = item.get("candidate_label")
+            if candidate_label not in {"gun", "knife"} or item["confidence"] < 0.50:
+                continue
+            x1, y1, x2, y2 = item["bbox"]
+            center_x, center_y = (x1 + x2) / 2, (y1 + y2) / 2
+            matching_person = next((
+                person for person in found
+                if person.get("detector") == "open_vocabulary"
+                and person.get("target_type") == "person"
+                and PROMPT_LABELS.get(person.get("model_prompt", "")) == candidate_label
+                and person["confidence"] >= 0.35
+                and person["bbox"][0] <= center_x <= person["bbox"][2]
+                and person["bbox"][1] <= center_y <= person["bbox"][3]
+            ), None)
+            if matching_person:
+                item.update(
+                    label=candidate_label,
+                    model_prompt=f"localized {candidate_label} match corroborated by person-held prompt",
+                    detector="model_consensus",
+                    review_only=False,
+                    display_label=candidate_label.title(),
+                )
+                promoted_person_matches.add(id(matching_person))
+        if promoted_person_matches:
+            found = [item for item in found if id(item) not in promoted_person_matches]
 
         # Do not turn a weak open-vocabulary guess into a confirmed gun/knife.
         # The specialist can confirm a lower-scoring match; otherwise the
@@ -458,7 +534,11 @@ class ThreatEngine:
                 # Keep a strong one-frame match (short clips and briefly
                 # visible objects otherwise disappear); require temporal
                 # support for lower-confidence detections.
-                if support >= 2 or item["confidence"] >= 0.62:
+                corroborated_weapon = (
+                    item.get("detector") == "model_consensus"
+                    and item["confidence"] >= 0.50
+                )
+                if support >= 2 or item["confidence"] >= 0.62 or corroborated_weapon:
                     stable.append(item)
             state["object_detections"] = stable
         detections = state["object_detections"]
@@ -484,6 +564,15 @@ class ThreatEngine:
         classified = []
         for item in detections:
             if item["label"] in {"shooting_range_context", "shooting_range_evidence"}:
+                continue
+            if item.get("review_only"):
+                item.update(
+                    is_threat=False,
+                    severity="REVIEW",
+                    context=scene[0],
+                    message="A weapon detector returned a low-confidence match without independent class confirmation.",
+                )
+                classified.append(item)
                 continue
             # A person-level language match is not enough to establish that
             # the person is holding a gun: phones and other handheld objects

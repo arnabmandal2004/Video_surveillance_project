@@ -5,6 +5,8 @@ import {
 
 import { api } from "../services/api";
 import { toast } from "react-toastify";
+import SceneAssessment from "../components/SceneAssessment";
+import { findingDetails, findingName, priorityName, videoStatusName } from "../utils/operatorText";
 
 import {
     AnalysisReport,
@@ -241,9 +243,9 @@ export default function VideoAnalysis() {
                             );
 
                             setError(
-                                current.analysis_error ?? "Analysis failed. Check the backend terminal."
+                                "This video could not be analyzed. Try another recording or ask your system support person for help."
                             );
-                            toast.error(current.analysis_error ?? "Video analysis failed.", { toastId: `analysis-${video.id}-failed` });
+                            toast.error("This video could not be analyzed. Try another recording or ask your system support person for help.", { toastId: `analysis-${video.id}-failed` });
                         }
 
                     } catch (err) {
@@ -404,11 +406,8 @@ export default function VideoAnalysis() {
                 false
             );
 
-            setError(
-                err instanceof Error
-                    ? err.message
-                    : "Analysis failed."
-            );
+            setError("The video could not be uploaded or analyzed. Check that it is a supported video file, then try again.");
+            toast.error("The video could not be uploaded or analyzed. Check that it is a supported video file, then try again.");
         }
     }
 
@@ -425,10 +424,8 @@ export default function VideoAnalysis() {
 
         const confirmed =
             window.confirm(
-                `Delete "${video.filename}"?\n\n` +
-                "This will remove the uploaded video " +
-                "and its analysis record. Your trained " +
-                "models and raw dataset will not be deleted."
+            `Remove "${video.filename}" from this workspace?\n\n` +
+                "The recording and its review results will be removed. This cannot be undone."
             );
 
         if (!confirmed) {
@@ -509,11 +506,7 @@ export default function VideoAnalysis() {
                 err
             );
 
-            setError(
-                err instanceof Error
-                    ? err.message
-                    : "Failed to delete video."
-            );
+            setError("The video could not be removed. Please try again or ask your system support person for help.");
 
         } finally {
 
@@ -533,14 +526,14 @@ export default function VideoAnalysis() {
 
             <div className="page-header">
 
-                <div className="eyebrow"><span className="eyebrow-mark"/> VIDEO INTELLIGENCE</div>
+                <div className="eyebrow"><span className="eyebrow-mark"/> RECORDING REVIEW</div>
 
                 <h1>
                     Analyze a video<span className="heading-period">.</span>
                 </h1>
 
                 <p>
-                    Upload surveillance footage to detect and track objects, then review the annotated output and generated events.
+                    Check a recording for common objects, possible weapons, and possible fights. Review each flagged moment yourself.
                 </p>
 
             </div>
@@ -553,12 +546,11 @@ export default function VideoAnalysis() {
             <section className="upload-card">
 
                 <div className="upload-title">
-                    Upload Video
+                    Choose a video recording
                 </div>
 
                 <p className="upload-description">
-                    Select an MP4, AVI or
-                    supported video file.
+                    Select an MP4, AVI, or other supported video file from your device.
                 </p>
 
 
@@ -577,7 +569,7 @@ export default function VideoAnalysis() {
                         <span>
                             {file
                                 ? file.name
-                                : "Choose video"}
+                                : "Browse for a video"}
                         </span>
 
                     </label>
@@ -597,7 +589,7 @@ export default function VideoAnalysis() {
                     >
                         {loading
                             ? "Processing..."
-                            : "Analyze Video"}
+                            : "Check this video"}
                     </button>
 
                 </div>
@@ -638,8 +630,7 @@ export default function VideoAnalysis() {
                         </strong>
 
                         <div className="muted">
-                            Video ID:{" "}
-                            {video.id}
+                            Added to this workspace for review
                         </div>
 
                     </div>
@@ -663,7 +654,7 @@ export default function VideoAnalysis() {
                         <div
                             className={`status-badge ${video.status}`}
                         >
-                            {video.status}
+                            {videoStatusName(video.status)}
                         </div>
 
                         <button
@@ -697,7 +688,7 @@ export default function VideoAnalysis() {
                         >
                             {deleting
                                 ? "Deleting..."
-                                : "Delete Video"}
+                                : "Remove video"}
                         </button>
 
                     </div>
@@ -730,16 +721,16 @@ export default function VideoAnalysis() {
                             />
 
                             <StatCard
-                                label="Frames analyzed"
+                                label="Frames checked"
                                 value={
                                     report.video.frames
                                 }
                             />
 
-                            <StatCard label="Security events" value={report.totals.events} />
+                            <StatCard label="Possible concerns" value={report.totals.events} />
 
                             <StatCard
-                                label="Review alerts"
+                                label="Need your attention"
                                 value={
                                     events.filter(
                                         (
@@ -766,21 +757,17 @@ export default function VideoAnalysis() {
                                     <div>
 
                                         <h2>
-                                            Threat Classification
+                                            What the scene may show
                                         </h2>
 
-                                        <span>
-                                            Dedicated threat model with scene-context review
-                                        </span>
+                                        <span>Scene findings explain the visual setting; flagged items still need operator review.</span>
 
                                     </div>
 
                                 </div>
 
 
-                                <div className="empty-inline">
-                                    {report.context_assessment?.expected_shooting_range_detected ? "Shooting range detected from repeated tire-backstop evidence. Firearm matches are expected-use context, not threat alerts." : "No expected-use scene was verified. Potential weapon matches require operator review."}
-                                </div>
+                                <SceneAssessment assessment={report.context_assessment} />
 
                             </div>
 
@@ -789,9 +776,7 @@ export default function VideoAnalysis() {
 
                                 <div className="panel-header">
 
-                                    <h2>
-                                        Video Information
-                                    </h2>
+                                    <h2>Recording details</h2>
 
                                 </div>
 
@@ -808,7 +793,7 @@ export default function VideoAnalysis() {
 
 
                                 <InfoRow
-                                    label="Frames"
+                                    label="Frames checked"
                                     value={String(
                                         report.video.frames
                                     )}
@@ -816,16 +801,14 @@ export default function VideoAnalysis() {
 
 
                                 <InfoRow
-                                    label="FPS"
-                                    value={String(
-                                        report.video.fps
-                                    )}
+                                    label="Resolution"
+                                    value={report.video.width && report.video.height ? `${report.video.width} × ${report.video.height}` : "Not available"}
                                 />
 
 
                                 {report.context_assessment && <InfoRow
-                                    label="Scene Context"
-                                    value={report.context_assessment.expected_shooting_range_detected ? "Shooting range detected" : "No expected-use context verified"}
+                                    label="Scene estimate"
+                                    value={report.context_assessment.scene && report.context_assessment.scene !== "unavailable" ? report.context_assessment.scene.replace(/\b\w/g, letter => letter.toUpperCase()) : "Unavailable"}
                                 />}
 
                             </div>
@@ -848,8 +831,7 @@ export default function VideoAnalysis() {
                                     </h2>
 
                                     <span>
-                                        YOLO detection +
-                                        BoT-SORT tracking
+                                        Highlighted boxes show what the system noticed. Use playback to check each moment.
                                     </span>
 
                                 </div>
@@ -881,12 +863,11 @@ export default function VideoAnalysis() {
                                 <div>
 
                                     <h2>
-                                        Events
+                                        Possible concerns
                                     </h2>
 
                                     <span>
-                                        {events.length}{" "}
-                                        detected
+                                        {events.length} flagged for review
                                     </span>
 
                                 </div>
@@ -898,7 +879,7 @@ export default function VideoAnalysis() {
                                 0 ? (
 
                                 <div className="empty">
-                                    No events detected.
+                                    No possible concerns were flagged. Automated checks can miss activity, so review important footage.
                                 </div>
 
                             ) : (
@@ -921,32 +902,13 @@ export default function VideoAnalysis() {
 
                                                     <strong>
                                                         {
-                                                            formatEventName(
+                                                        findingName(
                                                                 event.event_type
                                                             )
                                                         }
                                                     </strong>
 
-                                                    <div className="muted">
-
-                                                        Track{" "}
-                                                        {
-                                                            event.track_id ??
-                                                            "N/A"
-                                                        }
-
-                                                        {" • "}
-
-                                                        {
-                                                            Number(
-                                                                event.timestamp
-                                                            ).toFixed(
-                                                                2
-                                                            )
-                                                        }
-                                                        s
-
-                                                    </div>
+                                                    <div className="muted">{findingDetails(event.event_type)} · {Number(event.timestamp).toFixed(2)} seconds into the video</div>
 
                                                 </div>
 
@@ -954,9 +916,7 @@ export default function VideoAnalysis() {
                                                 <div
                                                     className={`severity ${event.severity}`}
                                                 >
-                                                    {
-                                                        event.severity
-                                                    }
+                                                    {priorityName(event.severity)}
                                                 </div>
 
                                             </div>
@@ -982,25 +942,6 @@ export default function VideoAnalysis() {
 // ============================================================
 // HELPERS
 // ============================================================
-
-function formatEventName(
-    value: string
-): string {
-
-    return value
-        .replace(
-            /_/g,
-            " "
-        )
-        .replace(
-            /\b\w/g,
-            (
-                character: string
-            ) =>
-                character.toUpperCase()
-        );
-}
-
 
 function StatCard({
     label,

@@ -35,23 +35,23 @@ async function request<T>(
     try {
         response = await fetch(`${API_BASE}${path}`, options);
     } catch {
-        const message = "Cannot reach SentinelAI. Check that the backend is running and MongoDB Atlas is configured.";
+        const message = "SentinelAI is temporarily unavailable. Refresh the page or contact your system support person.";
         showErrorToast("sentinel-api-unreachable", message);
         throw new Error(message);
     }
 
     if (!response.ok) {
-        const text = await response.text();
-        let message = `Request failed (${response.status}).`;
-        try {
-            const body = JSON.parse(text) as { detail?: unknown };
-            if (typeof body.detail === "string") message = body.detail;
-            else if (Array.isArray(body.detail)) {
-                message = body.detail.map((issue: { msg?: string }) => issue.msg ?? "Invalid request").join(". ");
-            }
-        } catch {
-            if (text && text.length < 240) message = text;
-        }
+        const message = response.status === 404
+            ? "That video or result could not be found. It may have been removed."
+            : response.status === 413
+                ? "This video is too large to upload. Choose a smaller file."
+                : response.status === 415
+                    ? "This video format is not supported. Choose a different file."
+                    : response.status === 422
+                        ? "Some required information is missing or invalid. Check your entries and try again."
+                        : response.status === 502 || response.status === 503 || response.status === 504
+                            ? "SentinelAI could not complete that request. Please try again later."
+                            : "The request could not be completed. Refresh the page and try again.";
         showErrorToast(`sentinel-api-${response.status}-${path}`, message);
         throw new Error(message);
     }

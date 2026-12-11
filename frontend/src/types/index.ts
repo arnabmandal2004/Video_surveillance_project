@@ -156,7 +156,22 @@ export interface AnalysisReport {
 
     context_assessment?: {
         expected_shooting_range_detected: boolean;
+        expected_use_context_verified?: boolean;
+        expected_use_contexts?: Array<{ item: string; scene: string }>;
         method: string;
+        scene?: string;
+        scene_consistent?: boolean;
+        scene_explanation?: string;
+        scene_confidence?: number;
+        scene_share?: number;
+        sampled_frames?: number;
+        leading_scenes?: Array<{
+            label: string;
+            frames: number;
+            share: number;
+            mean_confidence: number;
+        }>;
+        explanation?: string;
     };
 
     objects: ObjectSummary;

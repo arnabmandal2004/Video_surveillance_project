@@ -5,24 +5,24 @@ import { api } from "../services/api";
 
 const pages = [
     { to: "/dashboard", label: "Overview", icon: "grid" },
-    { to: "/analysis", label: "Video analysis", icon: "film" },
-    { to: "/live", label: "Live monitor", icon: "camera" },
+    { to: "/analysis", label: "Review a video", icon: "film" },
+    { to: "/live", label: "Live camera", icon: "camera" },
     { to: "/alerts", label: "Alerts", icon: "alert" },
-    { to: "/events", label: "Event timeline", icon: "clock" },
-    { to: "/analytics", label: "Analytics", icon: "chart" },
-    { to: "/reports", label: "Reports", icon: "file" },
-    { to: "/settings", label: "Settings", icon: "settings" },
+    { to: "/events", label: "Timeline", icon: "clock" },
+    { to: "/analytics", label: "Insights", icon: "chart" },
+    { to: "/reports", label: "Video report", icon: "file" },
+    { to: "/settings", label: "Notifications", icon: "settings" },
 ];
 
 const titles: Record<string, string> = {
     "/dashboard": "Overview",
-    "/analysis": "Video analysis",
-    "/live": "Live monitor",
+    "/analysis": "Review a video",
+    "/live": "Live camera",
     "/alerts": "Alerts",
-    "/events": "Event timeline",
-    "/analytics": "Analytics",
-    "/reports": "Reports",
-    "/settings": "Settings",
+    "/events": "Timeline",
+    "/analytics": "Insights",
+    "/reports": "Video report",
+    "/settings": "Notifications",
 };
 
 function Icon({ name, size = 18 }: { name: string; size?: number }) {
@@ -54,7 +54,7 @@ export default function Layout() {
             <aside className="sidebar">
                 <NavLink to="/dashboard" className="brand" aria-label="SentinelAI overview">
                     <span className="brand-mark"><span /></span>
-                    <span className="brand-copy"><strong>sentinel<span>ai</span></strong><small>VISION OPERATIONS</small></span>
+                    <span className="brand-copy"><strong>sentinel<span>ai</span></strong><small>SECURITY MONITORING</small></span>
                 </NavLink>
 
                 <nav className="sidebar-nav" aria-label="Main navigation">
@@ -67,10 +67,10 @@ export default function Layout() {
             <div className="main-column">
                 <header className="topbar">
                     <div className="breadcrumb"><span>Workspace</span><b>/</b><strong>{title}</strong></div>
-                    <div className="topbar-actions"><span className="local-badge"><i className={backendStatus} />{backendStatus === "online" ? "API CONNECTED" : backendStatus === "offline" ? "API OFFLINE" : "CONNECTING"}</span><span className="topbar-divider"/><span className="today-label">Local surveillance workspace</span></div>
+                    <div className="topbar-actions"><span className="local-badge"><i className={backendStatus} />{backendStatus === "online" ? "SYSTEM ONLINE" : backendStatus === "offline" ? "SYSTEM OFFLINE" : "CHECKING SYSTEM"}</span><span className="topbar-divider"/><span className="today-label">Security monitoring workspace</span></div>
                 </header>
                 <main className="main-content"><Outlet /></main>
-                <footer className="app-footer"><span>SentinelAI <b>·</b> Video intelligence workspace</span><span><i className="footer-dot"/> Running locally</span></footer>
+                <footer className="app-footer"><span>SentinelAI <b>·</b> Security monitoring workspace</span><span><i className="footer-dot"/> Ready for review</span></footer>
             </div>
         </div>
     );

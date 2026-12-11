@@ -6,6 +6,7 @@ import {
 
 import { api } from "../services/api";
 import { toast } from "react-toastify";
+import { findingName } from "../utils/operatorText";
 
 import {
     LiveDetection,
@@ -154,15 +155,19 @@ export default function LiveDetectionPanel() {
 
             console.error(err);
 
+            const cameraMessage = err instanceof DOMException && err.name === "NotAllowedError"
+                ? "Camera access was blocked. Allow camera permission in your browser settings, then try again."
+                : err instanceof DOMException && err.name === "NotFoundError"
+                    ? "No camera was found. Connect or enable a camera, then try again."
+                    : "The camera could not start. Check that it is connected, allowed in your browser, and not being used by another app.";
+
             toast.error(
-                err instanceof Error ? err.message : "Unable to access webcam.",
+                cameraMessage,
                 { toastId: "sentinel-camera-start-error" }
             );
 
             setError(
-                err instanceof Error
-                    ? err.message
-                    : "Unable to access webcam."
+                cameraMessage
             );
 
         } finally {
@@ -421,7 +426,7 @@ export default function LiveDetectionPanel() {
 
                 const emailStatus = newAlert.email?.sent
                     ? "An evidence image was emailed to the configured recipient."
-                    : `The image was saved, but email delivery failed. ${newAlert.email?.reason ?? "Check the email settings."}`;
+                    : "The image was saved, but the email could not be delivered. Check the notification settings.";
                 toast.warning(`Potential safety concern detected. ${emailStatus}`, {
                     toastId: `live-alert-${newAlert.filename}`,
                     autoClose: 9000,
@@ -543,16 +548,7 @@ export default function LiveDetectionPanel() {
             );
 
 
-            const label =
-                isThreat
-                    ? `${detection.display_name} • THREAT • ${(
-                        detection.confidence *
-                        100
-                    ).toFixed(0)}%`
-                    : `${detection.display_name} • ${detection.threat_level === "SAFE" ? "EXPECTED USE" : detection.threat_level === "REVIEW" ? "REVIEW" : "UNASSESSED"} • ${(
-                        detection.confidence *
-                        100
-                    ).toFixed(0)}%`;
+            const label = `${detection.display_name} • ${isThreat ? "POSSIBLE CONCERN" : detection.threat_level === "SAFE" ? "EXPECTED HERE" : detection.threat_level === "REVIEW" ? "PLEASE CHECK" : "OBJECT SEEN"}`;
 
 
             context.font =
@@ -733,7 +729,7 @@ export default function LiveDetectionPanel() {
                                         "6px",
                                 }}
                             >
-                                🚨 THREAT DETECTED
+                                Possible safety concern
                             </div>
 
                             <div
@@ -742,12 +738,7 @@ export default function LiveDetectionPanel() {
                                         "15px",
                                 }}
                             >
-                                {threatAlert.object.replace(/_/g, " ").toUpperCase()}
-                                {" • "}
-                                {threatAlert.threat_level}
-                                {" • "}
-                                {(threatAlert.confidence * 100).toFixed(0)}
-                                %
+                                {findingName(`threat_${threatAlert.object}`)}
                             </div>
 
                             <div
@@ -760,7 +751,7 @@ export default function LiveDetectionPanel() {
                                         0.9,
                                 }}
                             >
-                                {threatAlert.message}
+                                Review the image and video around this moment to confirm what happened.
                             </div>
 
                         </div>
@@ -794,7 +785,7 @@ export default function LiveDetectionPanel() {
                                     800,
                             }}
                         >
-                            📸 View Snapshot
+                            View flagged image
                         </a>
 
                     </div>
@@ -848,8 +839,8 @@ export default function LiveDetectionPanel() {
                         }}
                     >
                         {cameraLoading
-                            ? "Starting Camera..."
-                            : "Start Camera"}
+                            ? "Starting camera…"
+                            : "Start camera"}
                     </button>
 
                 ) : (
@@ -875,7 +866,7 @@ export default function LiveDetectionPanel() {
                                 "#ffffff",
                         }}
                     >
-                        Stop Camera
+                        Stop camera
                     </button>
                 )}
 
@@ -891,8 +882,8 @@ export default function LiveDetectionPanel() {
                     }}
                 >
                     {cameraRunning
-                        ? "● Camera Active"
-                        : "● Camera Off"}
+                        ? "● Camera is on"
+                        : "● Camera is off"}
                 </span>
 
             </div>
@@ -1023,8 +1014,7 @@ export default function LiveDetectionPanel() {
                                 "20px",
                         }}
                     >
-                        Click "Start Camera" to begin
-                        live AI threat detection.
+                        Select “Start camera” to begin checking this feed.
                     </div>
                 )}
 
@@ -1047,7 +1037,7 @@ export default function LiveDetectionPanel() {
             >
 
                 <StatusCard
-                    label="Detected Objects"
+                    label="Objects seen"
                     value={
                         detections.length
                     }
@@ -1055,7 +1045,7 @@ export default function LiveDetectionPanel() {
 
 
                 <StatusCard
-                    label="Threats"
+                    label="Possible concerns"
                     value={
                         threatCount
                     }
@@ -1067,10 +1057,8 @@ export default function LiveDetectionPanel() {
 
 
                 <StatusCard
-                    label="Threat Level"
-                    value={
-                        highestThreat
-                    }
+                    label="Current status"
+                    value={highestThreat === "HIGH" || highestThreat === "THREAT" ? "Review a concern" : highestThreat === "REVIEW" ? "Check detections" : "No concern flagged"}
                     danger={
                         highestThreat === "HIGH" || highestThreat === "THREAT"
                     }
@@ -1078,7 +1066,7 @@ export default function LiveDetectionPanel() {
 
 
                 <StatusCard
-                    label="Last Scan"
+                    label="Latest camera check"
                     value={
                         lastDetectionTime ||
                         "Waiting"
@@ -1134,7 +1122,7 @@ export default function LiveDetectionPanel() {
                                         "18px",
                                 }}
                             >
-                                Latest Threat Snapshot
+                                Latest alert image
                             </h3>
 
                             <div
@@ -1147,12 +1135,7 @@ export default function LiveDetectionPanel() {
                                         "13px",
                                 }}
                             >
-                                {threatAlert.object.replace(/_/g, " ")}
-                                {" • "}
-                                {threatAlert.threat_level}
-                                {" • "}
-                                {(threatAlert.confidence * 100).toFixed(1)}
-                                %
+                                {findingName(`threat_${threatAlert.object}`)} · Please confirm against the video.
                             </div>
 
                         </div>
@@ -1176,7 +1159,7 @@ export default function LiveDetectionPanel() {
                                     "none",
                             }}
                         >
-                            Open Full Image
+                            Open full-size image
                         </a>
 
                     </div>
@@ -1233,7 +1216,7 @@ export default function LiveDetectionPanel() {
                             "18px",
                     }}
                 >
-                    Live Detection Results
+                    Objects and possible concerns
                 </h3>
 
 
@@ -1252,8 +1235,7 @@ export default function LiveDetectionPanel() {
                                 "#94a3b8",
                         }}
                     >
-                        No objects detected in
-                        the latest frame.
+                        No objects or possible concerns were found in the latest camera check. This does not guarantee that nothing was missed.
                     </div>
 
                 ) : (
@@ -1303,24 +1285,6 @@ export default function LiveDetectionPanel() {
                                         }
                                     </div>
 
-                                    <div
-                                        style={{
-                                            fontSize:
-                                                "13px",
-                                            color:
-                                                "#94a3b8",
-                                            marginTop:
-                                                "4px",
-                                        }}
-                                    >
-                                        Confidence:{" "}
-                                        {(
-                                            detection.confidence *
-                                            100
-                                        ).toFixed(1)}
-                                        %
-                                    </div>
-
                                 </div>
 
 
@@ -1337,12 +1301,12 @@ export default function LiveDetectionPanel() {
                                     }}
                                 >
                                     {detection.is_threat
-                                        ? `THREAT • ${detection.threat_level}`
+                                        ? "POSSIBLE CONCERN · REVIEW"
                                         : detection.threat_level === "SAFE"
-                                            ? "EXPECTED USE"
+                                            ? "EXPECTED HERE"
                                             : detection.threat_level === "REVIEW"
-                                                ? "REVIEW"
-                                                : "UNASSESSED"}
+                                                ? "PLEASE CHECK"
+                                                : "OBJECT SEEN"}
                                 </div>
 
                             </div>
