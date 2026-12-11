@@ -96,6 +96,7 @@ class Tracker:
             or config.DEVICE
         )
         self.frame_callback = frame_callback
+        self.track_class_overrides = {}
 
         print(
             "[SentinelAI] Loading model:",
@@ -245,25 +246,73 @@ class Tracker:
                     result.orig_img, frame_idx, timestamp
                 ) or []
 
+            # The general COCO model can call a firearm a motorcycle or another
+            # unrelated class. Use overlapping open-vocabulary object matches
+            # to correct that track's reported class.
+            for tracked in tracked_objects:
+                if tracked.class_name.lower() == "person":
+                    continue
+                track_box = tracked.bbox
+                track_area = max(1.0, (track_box[2] - track_box[0]) * (track_box[3] - track_box[1]))
+                for item in frame_annotations:
+                    if item.get("target_type") != "object" or item.get("confidence", 0.0) < 0.25:
+                        continue
+                    detection_box = item["bbox"]
+                    dx1, dy1 = max(track_box[0], detection_box[0]), max(track_box[1], detection_box[1])
+                    dx2, dy2 = min(track_box[2], detection_box[2]), min(track_box[3], detection_box[3])
+                    intersection = max(0.0, dx2 - dx1) * max(0.0, dy2 - dy1)
+                    detection_area = max(1.0, (detection_box[2] - detection_box[0]) * (detection_box[3] - detection_box[1]))
+                    overlap = intersection / min(track_area, detection_area)
+                    if overlap >= 0.15:
+                        self.track_class_overrides[tracked.track_id] = item["label"]
+                if tracked.track_id in self.track_class_overrides:
+                    tracked.class_id = -1
+                    tracked.class_name = self.track_class_overrides[tracked.track_id]
+
             if writer is not None:
 
                 annotated = (
-                    result.plot()
+                    result.plot(labels=False)
                 )
 
-                # Threat detections come from dedicated weapon/action
-                # models and are layered over the tracking visualization.
                 import cv2
-                for item in frame_annotations:
-                    x1, y1, x2, y2 = [int(v) for v in item["bbox"]]
-                    cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 0, 255), 3)
+                firearm_in_frame = any(
+                    item.get("label") in {"gun", "weapon"}
+                    for item in frame_annotations
+                )
+                for tracked in tracked_objects:
+                    # Do not print a generic COCO motorcycle label over a
+                    # frame where the safety detector has identified a gun.
+                    if firearm_in_frame and tracked.class_name.lower() == "motorcycle":
+                        continue
+                    x1, y1, x2, y2 = [int(v) for v in tracked.bbox]
                     cv2.putText(
                         annotated,
-                        f"THREAT: {item['label']} ({item['confidence']:.2f})",
+                        f"{tracked.class_name.replace('_', ' ').upper()}  ID {tracked.track_id}",
+                        (x1, max(18, y1 - 7)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.48,
+                        (255, 255, 255),
+                        2,
+                    )
+                for item in frame_annotations:
+                    x1, y1, x2, y2 = [int(v) for v in item["bbox"]]
+                    is_threat = bool(item.get("is_threat"))
+                    color = (0, 0, 255) if is_threat else (0, 190, 255)
+                    cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 3)
+                    state = item.get("display_state") or (
+                        "THREAT" if is_threat
+                        else "REVIEW" if item.get("severity") == "REVIEW"
+                        else "EXPECTED USE"
+                    )
+                    display_label = item.get("display_label") or item["label"].replace("_", " ")
+                    cv2.putText(
+                        annotated,
+                        f"{state}: {display_label} ({item['confidence']:.2f})",
                         (x1, max(20, y1 - 8)),
                         cv2.FONT_HERSHEY_SIMPLEX,
-                        0.65,
-                        (0, 0, 255),
+                        0.55,
+                        color,
                         2,
                     )
 

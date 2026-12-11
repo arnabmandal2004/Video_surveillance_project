@@ -34,8 +34,8 @@ def analyze_live_frame(image_bytes: bytes) -> dict[str, Any]:
         "confidence": item["confidence"],
         "bbox": item["bbox"],
         "is_threat": False,
-        "threat_level": "SAFE",
-        "message": "Common object detected.",
+        "threat_level": "NONE",
+        "message": "Common object detected; this class has not been assessed by the threat detector.",
     } for item in common_objects]
     alerts = []
 
@@ -45,11 +45,20 @@ def analyze_live_frame(image_bytes: bytes) -> dict[str, Any]:
         final_detections.append({
             "class_id": -1,
             "class_name": item["label"],
-            "display_name": item.get("model_prompt", item["label"]).replace("_", " ").title(),
+            "display_name": item.get(
+                "display_label",
+                item.get("model_prompt", item["label"]).replace("_", " ").title(),
+            ),
             "confidence": item["confidence"],
             "bbox": item["bbox"],
             "is_threat": bool(item.get("is_threat")),
-            "threat_level": "HIGH" if item.get("is_threat") else "SAFE",
+            "threat_level": (
+                "HIGH"
+                if item.get("is_threat")
+                else "REVIEW"
+                if item.get("severity") == "REVIEW"
+                else "SAFE"
+            ),
             "message": item.get("message", "Object detected."),
         })
         if not item.get("is_threat"):
@@ -80,7 +89,13 @@ def analyze_live_frame(image_bytes: bytes) -> dict[str, Any]:
         "height": int(frame.shape[0]),
         "detections": final_detections,
         "threat_count": sum(bool(item.get("is_threat")) for item in detections),
-        "highest_threat": "HIGH" if any(item.get("is_threat") for item in detections) else "SAFE",
+        "highest_threat": (
+            "HIGH"
+            if any(item.get("is_threat") for item in detections)
+            else "REVIEW"
+            if detections
+            else "NO MATCH"
+        ),
         "threat_alert": alerts[0] if alerts else None,
         "threat_alerts": alerts,
     }

@@ -215,11 +215,20 @@ def run_analysis(
 
         def inspect_frame(frame, frame_idx, timestamp):
             detections = threat_engine.process_frame(
-                frame, timestamp, video_source
+                frame,
+                timestamp,
+                video_source,
+                include_non_threats=True,
             )
             for detection in detections:
                 if not detection.get("is_threat"):
+                    detection["display_state"] = (
+                        "REVIEW"
+                        if detection.get("severity") == "REVIEW"
+                        else "EXPECTED USE"
+                    )
                     continue
+                detection["display_state"] = "THREAT"
                 snapshot = threat_engine.record_incident(
                     frame, detection, timestamp, video_source
                 )

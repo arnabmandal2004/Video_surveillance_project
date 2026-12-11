@@ -236,7 +236,7 @@ button { cursor: pointer; }
 .live-panel-shell > div { gap: 13px !important; }
 .live-panel-shell * { border-radius: 0 !important; }
 .live-panel-shell > div > div[style*="aspect-ratio"] { max-width: none !important; aspect-ratio: 16 / 8 !important; border: 2px solid var(--ink) !important; background: repeating-linear-gradient(135deg,#202b26 0 13px,#28382e 13px 26px) !important; }
-.live-panel-shell video + canvas { transform: scaleX(-1); }
+.live-panel-shell video + canvas { transform: scaleX(-1); object-fit: contain; }
 .live-panel-shell video { object-fit: contain !important; }
 .live-panel-shell > div > div[style*="grid-template-columns"] > div { border: 2px solid var(--ink) !important; background: var(--yellow) !important; box-shadow: 3px 3px 0 var(--ink) !important; }
 .live-panel-shell > div > div[style*="grid-template-columns"] > div:nth-child(2) { background: var(--pink) !important; }

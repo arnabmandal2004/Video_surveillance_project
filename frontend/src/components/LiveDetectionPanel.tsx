@@ -530,7 +530,9 @@ export default function LiveDetectionPanel() {
             context.strokeStyle =
                 isThreat
                     ? "#ff2d2d"
-                    : "#36e27b";
+                    : detection.threat_level === "SAFE"
+                        ? "#36e27b"
+                        : "#f59e0b";
 
 
             context.strokeRect(
@@ -547,7 +549,7 @@ export default function LiveDetectionPanel() {
                         detection.confidence *
                         100
                     ).toFixed(0)}%`
-                    : `${detection.display_name} • SAFE • ${(
+                    : `${detection.display_name} • ${detection.threat_level === "SAFE" ? "EXPECTED USE" : detection.threat_level === "REVIEW" ? "REVIEW" : "UNASSESSED"} • ${(
                         detection.confidence *
                         100
                     ).toFixed(0)}%`;
@@ -598,11 +600,18 @@ export default function LiveDetectionPanel() {
                 "#ffffff";
 
 
+            // The video and overlay canvas are mirrored together for a
+            // selfie-style preview. Counter-flip only the glyphs so the
+            // annotation remains readable while its box stays aligned.
+            context.save();
+            context.translate(2 * x1 + labelWidth, 0);
+            context.scale(-1, 1);
             context.fillText(
                 label,
                 x1 + 8,
                 labelY + 21
             );
+            context.restore();
         }
     }
 
@@ -656,12 +665,11 @@ export default function LiveDetectionPanel() {
                 "HIGH"
         )
             ? "HIGH"
-            : detections.some(
-                (item) =>
-                    item.is_threat
-            )
+            : detections.some((item) => item.is_threat)
                 ? "THREAT"
-                : "SAFE";
+                : detections.length
+                    ? "REVIEW"
+                    : "NO MATCH";
 
 
     // ========================================================
@@ -1064,8 +1072,7 @@ export default function LiveDetectionPanel() {
                         highestThreat
                     }
                     danger={
-                        highestThreat !==
-                        "SAFE"
+                        highestThreat === "HIGH" || highestThreat === "THREAT"
                     }
                 />
 
@@ -1324,12 +1331,18 @@ export default function LiveDetectionPanel() {
                                         color:
                                             detection.is_threat
                                                 ? "#f87171"
-                                                : "#36e27b",
+                                                : detection.threat_level === "SAFE"
+                                                    ? "#36e27b"
+                                                    : "#f59e0b",
                                     }}
                                 >
                                     {detection.is_threat
                                         ? `THREAT • ${detection.threat_level}`
-                                        : "SAFE"}
+                                        : detection.threat_level === "SAFE"
+                                            ? "EXPECTED USE"
+                                            : detection.threat_level === "REVIEW"
+                                                ? "REVIEW"
+                                                : "UNASSESSED"}
                                 </div>
 
                             </div>

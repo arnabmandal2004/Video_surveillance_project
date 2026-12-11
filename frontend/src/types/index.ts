@@ -206,6 +206,7 @@ export interface LiveDetection {
 
     threat_level:
     | "NONE"
+    | "REVIEW"
     | "SAFE"
     | "LOW"
     | "MEDIUM"

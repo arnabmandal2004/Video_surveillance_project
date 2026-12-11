@@ -135,6 +135,15 @@ class EventEngine:
         # Save events JSON
         # ----------------------------------------------------
 
+        # Apply open-vocabulary class corrections across the full track so
+        # early generic labels do not remain in the final video statistics.
+        class_overrides = getattr(tracker, "track_class_overrides", {})
+        for track in all_tracks:
+            corrected = class_overrides.get(track.get("track_id"))
+            if corrected:
+                track["class_id"] = -1
+                track["class_name"] = corrected
+
         if output_events_json:
 
             with open(

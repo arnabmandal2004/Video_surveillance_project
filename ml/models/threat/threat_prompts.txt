@@ -1,24 +1,49 @@
 gun
+firearm
 handgun
 pistol
 revolver
 rifle
+assault rifle
+machine gun
+submachine gun
+automatic rifle
 shotgun
+person holding a firearm
+person holding a rifle
+person holding a handgun
+person pointing a firearm
 person holding a gun
 person pointing a gun
 person holding a weapon
 knife
+large knife
+combat knife
+box cutter
+utility knife
+razor blade
 scissors
+pair of scissors
+open scissors
+office scissors
+cutting scissors
+scissor
 sword
 machete
 axe
 hatchet
+spear
+crossbow
 baseball bat
 hammer
 crowbar
 metal pipe
+metal bar
 bomb
 grenade
+molotov cocktail
+explosive device
+taser
 shooting range
 firing range
 indoor shooting range

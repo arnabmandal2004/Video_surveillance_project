@@ -5,7 +5,7 @@ import { api } from "../services/api";
 
 const rows = [
     ["Recorded video model", "MODEL_PATH or local VisDrone checkpoint"],
-    ["Live webcam model", "YOLO11n COCO · ml/models/threat"],
+    ["Live threat models", "YOLO-World + HF YOLO11n gun/knife · local CPU"],
     ["Object tracker", "BoT-SORT"],
     ["Recorded confidence", "0.35 default · CONF_THRESHOLD"],
     ["Loitering duration", "30 seconds default · LOITERING_SECONDS"],

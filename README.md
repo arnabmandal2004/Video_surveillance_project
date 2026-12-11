@@ -48,9 +48,9 @@ A separate `RestrictedZoneDetector` supports polygon entry events in Python, but
 
 ### Live webcam pipeline
 
-The browser captures JPEG frames and sends them to `/api/live/detect`. The backend combines the local COCO YOLO11n model for common everyday objects with the open-vocabulary threat model and contextual action/scene models. Live inference runs on CPU and does not assign track IDs or run loitering detection. The COCO vocabulary covers common classes rather than every possible object.
+The browser captures JPEG frames and sends them to `/api/live/detect`. The backend combines the local COCO YOLO11n model for common everyday objects, YOLO-World for open-vocabulary objects, a Hugging Face YOLO11n gun/knife detector, and contextual action/scene models. Live inference runs on CPU and does not assign track IDs or run loitering detection. Person-level language matches are review-only; gun/knife labels use object boxes from the specialist model or a high-confidence direct object match.
 
-The threat policy uses open-vocabulary object/action prompts plus a temporal fight classifier. Knives/scissors and selected work/sport tools are suppressed only in confidently recognized expected-use scenes; unknown context remains a potential threat. Incident frames are saved under `backend/generated/threats/` and an email is attempted when SMTP environment variables are configured. Alert emails use plain, readable English and include the evidence image. Live alerts are returned to the browser; uploaded-video incidents also appear in the recorded-video events and alerts.
+The threat policy combines open-vocabulary prompts with the specialist gun/knife detector and a temporal fight classifier. When overlapping knife and scissors prompts disagree, the stronger object-class match wins. Selected tools are treated as expected use only in confidently recognized contexts; unknown context remains a potential threat. Incident frames are saved under `backend/generated/threats/` and an email is attempted when SMTP environment variables are configured. Alert emails use plain, readable English and include the evidence image. Live alerts are returned to the browser; uploaded-video incidents also appear in the recorded-video events and alerts.
 
 ## Project structure
 
@@ -156,7 +156,13 @@ Recorded-video BoT-SORT tracking requires `lap`, which is included in `requireme
 python -m pip install --user "lap>=0.5.12"
 ```
 
-Model weights are not uploaded to GitHub. Download or provide these files locally before inference: `ml/models/threat/yolo11n.pt`, `yolov8s-worldv2.pt`, and `fight_x3d_m.onnx`. The threat detector also needs `resnet18_places365.pth.tar`, `categories_places365.txt`, `threat_prompts.txt`, and `threat_vocab_embeddings.npz` in that directory. The COCO checkpoint is used for common objects; specialist weights support contextual threat detection.
+Model weights are not uploaded to GitHub. Download or provide these files locally before inference: `ml/models/threat/yolo11n.pt`, `yolov8s-worldv2.pt`, `gun_knife_yolo11n.pt`, and `fight_x3d_m.onnx`. The threat detector also needs `resnet18_places365.pth.tar`, `categories_places365.txt`, `threat_prompts.txt`, and `threat_vocab_embeddings.npz` in that directory. The gun/knife checkpoint is from [cosgun99/gun-knife-yolo11n](https://huggingface.co/cosgun99/gun-knife-yolo11n), under MIT license, pinned to revision `572728c`.
+
+To download the specialist checkpoint from the project root:
+
+```bash
+curl -L "https://huggingface.co/cosgun99/gun-knife-yolo11n/resolve/572728c/best.pt" -o ml/models/threat/gun_knife_yolo11n.pt
+```
 
 The pretrained COCO model and the trained VisDrone model have different class vocabularies. Falling back to COCO does not reproduce the saved VisDrone evaluation results.
 

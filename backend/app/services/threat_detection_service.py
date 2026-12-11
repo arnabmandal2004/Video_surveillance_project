@@ -46,16 +46,23 @@ SAFE_CONTEXTS = {
 }
 SAFE_SCENE_CONFIDENCE = 0.45
 THREAT_CONFIDENCE = 0.18
-OBJECT_PROMPT_CONFIDENCE = 0.45
+# YOLO-World scores for small or partly occluded weapons can be lower than
+# scores for large everyday objects. Temporal confirmation filters flicker.
+OBJECT_PROMPT_CONFIDENCE = 0.25
+SPECIALIST_WEAPON_CONFIDENCE = 0.20
+UNCONFIRMED_WEAPON_CONFIDENCE = 0.55
 RANGE_CONTEXT_CONFIDENCE = 0.35
 RANGE_EVIDENCE_CONFIDENCE = 0.10
 ACTION_PROMPT_CONFIDENCE = 0.65
-FIGHT_CONFIDENCE = 0.60
+FIGHT_CONFIDENCE = 0.70
 INCIDENT_COOLDOWN_SECONDS = 15.0
 OBJECT_SCAN_INTERVAL = 0.5
 
 FIREARM_PROMPTS = {
-    "gun", "handgun", "pistol", "revolver", "rifle", "shotgun",
+    "gun", "firearm", "handgun", "pistol", "revolver", "rifle",
+    "assault rifle", "machine gun", "submachine gun", "automatic rifle",
+    "shotgun", "person holding a firearm", "person holding a rifle",
+    "person holding a handgun", "person pointing a firearm",
     "person holding a gun", "person pointing a gun",
 }
 ACTION_PROMPTS: set[str] = set()
@@ -73,17 +80,33 @@ PROMPT_LABELS = {
     **{label: "gun" for label in FIREARM_PROMPTS},
     "person holding a weapon": "weapon",
     "knife": "knife",
+    "large knife": "knife",
+    "combat knife": "knife",
+    "box cutter": "knife",
+    "utility knife": "knife",
+    "razor blade": "knife",
     "scissors": "scissors",
+    "pair of scissors": "scissors",
+    "open scissors": "scissors",
+    "office scissors": "scissors",
+    "cutting scissors": "scissors",
+    "scissor": "scissors",
     "sword": "sword",
     "machete": "machete",
     "axe": "axe",
     "hatchet": "hatchet",
+    "spear": "spear",
+    "crossbow": "crossbow",
     "baseball bat": "baseball_bat",
     "hammer": "hammer",
     "crowbar": "crowbar",
     "metal pipe": "metal_pipe",
+    "metal bar": "metal_pipe",
     "bomb": "explosive",
     "grenade": "explosive",
+    "molotov cocktail": "explosive",
+    "explosive device": "explosive",
+    "taser": "taser",
     **{label: "shooting_range_context" for label in RANGE_CONTEXT_PROMPTS},
     "paper target at a shooting range": "shooting_range_evidence",
     "shooting target": "shooting_range_evidence",
@@ -98,18 +121,20 @@ class ThreatEngine:
 
     def __init__(self) -> None:
         world_path = MODEL_DIR / "yolov8s-worldv2.pt"
+        specialist_path = MODEL_DIR / "gun_knife_yolo11n.pt"
         prompts_path = MODEL_DIR / "threat_prompts.txt"
         embeddings_path = MODEL_DIR / "threat_vocab_embeddings.npz"
         places_path = MODEL_DIR / "resnet18_places365.pth.tar"
         categories_path = MODEL_DIR / "categories_places365.txt"
         fight_path = MODEL_DIR / "fight_x3d_m.onnx"
-        for path in (world_path, prompts_path, embeddings_path, places_path, categories_path, fight_path):
+        for path in (world_path, specialist_path, prompts_path, embeddings_path, places_path, categories_path, fight_path):
             if not path.is_file():
                 raise FileNotFoundError(f"Required threat model is missing: {path}")
 
         self.prompt_labels = [line.strip() for line in prompts_path.read_text(encoding="utf-8").splitlines() if line.strip()]
         self.object_prompts = set(self.prompt_labels)
         self.world_model = YOLO(str(world_path))
+        self.weapon_model = YOLO(str(specialist_path))
         prompt_embeddings = np.load(embeddings_path, allow_pickle=False)["embeddings"]
         if prompt_embeddings.ndim != 3 or prompt_embeddings.shape[1] != len(self.prompt_labels):
             raise ValueError(
@@ -257,60 +282,135 @@ class ThreatEngine:
         score = float(exp[1] / exp.sum()) if len(exp) > 1 else 0.0
         state["fight_scores"].append(score)
         state["last_fight_inference"] = timestamp
-        return score if sum(value >= FIGHT_CONFIDENCE for value in state["fight_scores"]) >= 3 else None
+        recent_scores = list(state["fight_scores"])[-5:]
+        if score < FIGHT_CONFIDENCE:
+            return None
+        return score if sum(value >= FIGHT_CONFIDENCE for value in recent_scores) >= 3 else None
 
     def _detections(self, frame: np.ndarray) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = []
         with self.model_lock:
-            result = self.world_model.predict(
+            world_result = self.world_model.predict(
                 frame,
                 conf=min(THREAT_CONFIDENCE, RANGE_EVIDENCE_CONFIDENCE),
                 imgsz=512,
                 device="cpu",
                 verbose=False,
             )[0]
-        if result.boxes is None:
-            return []
-        names = result.names
-        for box in result.boxes:
-            prompt = str(names[int(box.cls.item())]).lower().strip()
-            confidence = float(box.conf.item())
-            if prompt not in self.object_prompts:
-                continue
-            prompt_action = prompt in ACTION_PROMPTS or (
-                prompt.startswith("person ")
-                and any(verb in prompt.split() for verb in ACTION_VERBS)
+            specialist_result = self.weapon_model.predict(
+                frame,
+                conf=SPECIALIST_WEAPON_CONFIDENCE,
+                imgsz=640,
+                device="cpu",
+                verbose=False,
+            )[0]
+
+        if world_result.boxes is not None:
+            names = world_result.names
+            for box in world_result.boxes:
+                prompt = str(names[int(box.cls.item())]).lower().strip()
+                confidence = float(box.conf.item())
+                if prompt not in self.object_prompts:
+                    continue
+                prompt_action = prompt in ACTION_PROMPTS or (
+                    prompt.startswith("person ")
+                    and any(verb in prompt.split() for verb in ACTION_VERBS)
+                )
+                if prompt_action and confidence < ACTION_PROMPT_CONFIDENCE:
+                    continue
+                minimum_confidence = (
+                    RANGE_EVIDENCE_CONFIDENCE
+                    if prompt in RANGE_EVIDENCE_PROMPTS
+                    else RANGE_CONTEXT_CONFIDENCE
+                    if prompt in RANGE_CONTEXT_PROMPTS
+                    else OBJECT_PROMPT_CONFIDENCE
+                )
+                if confidence < minimum_confidence:
+                    continue
+                label = PROMPT_LABELS.get(prompt)
+                if label is None:
+                    label = "violent_action" if prompt_action else prompt.replace(" ", "_")
+                candidate = {
+                    "label": label,
+                    "model_prompt": prompt,
+                    "target_type": "person" if prompt.startswith("person ") else "object",
+                    "confidence": confidence,
+                    "bbox": [float(v) for v in box.xyxy[0].tolist()],
+                    "prompt_action": prompt_action,
+                    "detector": "open_vocabulary",
+                }
+                overlapping = next((
+                    previous for previous in found
+                    if previous["label"] == label
+                    and self._box_iou(previous["bbox"], candidate["bbox"]) >= 0.50
+                ), None)
+                if overlapping is None:
+                    found.append(candidate)
+                elif confidence > overlapping["confidence"]:
+                    found[found.index(overlapping)] = candidate
+
+        # Use the Hugging Face YOLO11 threat checkpoint to confirm the two
+        # visually similar, high-risk classes. It predicts object boxes only,
+        # so a broad person/phone match cannot become a gun label here.
+        if specialist_result.boxes is not None:
+            for box in specialist_result.boxes:
+                label = str(
+                    specialist_result.names[int(box.cls.item())]
+                ).lower().strip()
+                if label not in {"gun", "knife"}:
+                    continue
+                confidence = float(box.conf.item())
+                candidate = {
+                    "label": label,
+                    "model_prompt": f"Hugging Face specialist {label} detector",
+                    "target_type": "object",
+                    "confidence": confidence,
+                    "bbox": [float(v) for v in box.xyxy[0].tolist()],
+                    "prompt_action": False,
+                    "detector": "specialist",
+                }
+                overlapping = next((
+                    previous for previous in found
+                    if previous["label"] == label
+                    and self._box_iou(previous["bbox"], candidate["bbox"]) >= 0.35
+                ), None)
+                if overlapping is None:
+                    found.append(candidate)
+                elif confidence > overlapping["confidence"]:
+                    found[found.index(overlapping)] = candidate
+
+        # Do not turn a weak open-vocabulary guess into a confirmed gun/knife.
+        # The specialist can confirm a lower-scoring match; otherwise the
+        # generic model must be confident on the object itself.
+        found = [
+            item for item in found
+            if not (
+                item.get("detector") == "open_vocabulary"
+                and item["target_type"] == "object"
+                and item["label"] in {"gun", "knife"}
+                and item["confidence"] < UNCONFIRMED_WEAPON_CONFIDENCE
+                and not any(
+                    other.get("detector") == "specialist"
+                    and other["label"] == item["label"]
+                    and self._box_iou(other["bbox"], item["bbox"]) >= 0.15
+                    for other in found
+                )
             )
-            if prompt_action and confidence < ACTION_PROMPT_CONFIDENCE:
-                continue
-            minimum_confidence = (
-                RANGE_EVIDENCE_CONFIDENCE
-                if prompt in RANGE_EVIDENCE_PROMPTS
-                else RANGE_CONTEXT_CONFIDENCE
-                if prompt in RANGE_CONTEXT_PROMPTS
-                else OBJECT_PROMPT_CONFIDENCE
-            )
-            if confidence < minimum_confidence:
-                continue
-            label = PROMPT_LABELS.get(prompt)
-            if label is None:
-                label = "violent_action" if prompt_action else prompt.replace(" ", "_")
-            candidate = {
-                "label": label,
-                "model_prompt": prompt,
-                "confidence": confidence,
-                "bbox": [float(v) for v in box.xyxy[0].tolist()],
-                "prompt_action": prompt_action,
-            }
-            overlapping = next((
-                previous for previous in found
-                if previous["label"] == label
-                and self._box_iou(previous["bbox"], candidate["bbox"]) >= 0.50
-            ), None)
-            if overlapping is None:
-                found.append(candidate)
-            elif confidence > overlapping["confidence"]:
-                found[found.index(overlapping)] = candidate
+        ]
+        # Knife and scissors prompts can describe the same sharp object box.
+        # Keep the higher-confidence class instead of reporting both labels.
+        sharp_item_matches = [
+            item for item in found if item["label"] in {"knife", "scissors"}
+        ]
+        suppressed_sharp_matches: set[int] = set()
+        for index, item in enumerate(sharp_item_matches):
+            for other in sharp_item_matches[index + 1:]:
+                if item["label"] == other["label"] or self._box_iou(item["bbox"], other["bbox"]) < 0.50:
+                    continue
+                loser = item if item["confidence"] < other["confidence"] else other
+                suppressed_sharp_matches.add(id(loser))
+        found = [item for item in found if id(item) not in suppressed_sharp_matches]
+
         # A generic "weapon in hand" prompt can overlap a more specific item.
         # Keep the specific class when both models prompts identify the same region.
         return [
@@ -355,7 +455,10 @@ class ThreatEngine:
                         for previous in previous_frame
                     ):
                         support += 1
-                if support >= 2:
+                # Keep a strong one-frame match (short clips and briefly
+                # visible objects otherwise disappear); require temporal
+                # support for lower-confidence detections.
+                if support >= 2 or item["confidence"] >= 0.62:
                     stable.append(item)
             state["object_detections"] = stable
         detections = state["object_detections"]
@@ -382,6 +485,21 @@ class ThreatEngine:
         for item in detections:
             if item["label"] in {"shooting_range_context", "shooting_range_evidence"}:
                 continue
+            # A person-level language match is not enough to establish that
+            # the person is holding a gun: phones and other handheld objects
+            # often produce the same match. Keep it visible for operator
+            # review, but do not create a threat event or send an email unless
+            # the model also localizes a weapon object directly.
+            if item.get("target_type") == "person" and not item.get("prompt_action"):
+                item.update(
+                    is_threat=False,
+                    severity="REVIEW",
+                    display_label="Possible weapon match",
+                    context=scene[0],
+                    message="Possible weapon-related person match; no weapon object was independently localized.",
+                )
+                classified.append(item)
+                continue
             safe_range = item["label"] == "gun" and verified_shooting_range
             safe_context = safe_range or (
                 scene[0].replace(" ", "_") in SAFE_CONTEXTS.get(item["label"], set())
@@ -398,7 +516,7 @@ class ThreatEngine:
 
         fight_score = self._fight(frame, timestamp, source)
         if fight_score is not None:
-            fight = {"label": "fight", "model_prompt": "possible physical confrontation", "confidence": fight_score, "bbox": [0, 0, frame.shape[1], frame.shape[0]], "is_threat": True, "severity": "HIGH", "context": scene[0], "message": "A possible physical confrontation was detected."}
+            fight = {"label": "fight", "model_prompt": "possible physical confrontation", "target_type": "action", "confidence": fight_score, "bbox": [0, 0, frame.shape[1], frame.shape[0]], "is_threat": True, "severity": "HIGH", "context": scene[0], "message": "A possible physical confrontation was detected."}
             events.append(fight)
             classified.append(fight)
         # Recorded-video callers need only threat events for event persistence
