@@ -24,6 +24,19 @@ def analyze_live_frame(image_bytes: bytes) -> dict[str, Any]:
     # Show everyday COCO classes continuously; the open-vocabulary threat
     # engine separately checks for weapons and violent activity.
     common_objects = get_webcam_detector().detect_frame(frame)["detections"]
+    # COCO's airplane class can fire on ceiling fixtures in upward-facing
+    # laptop-camera views. A box covering virtually the entire frame is not a
+    # useful localized object detection; omit that specific implausible result.
+    frame_area = max(1.0, float(frame.shape[0] * frame.shape[1]))
+    common_objects = [
+        item for item in common_objects
+        if not (
+            item["class_name"] == "airplane"
+            and max(0.0, item["bbox"][2] - item["bbox"][0])
+            * max(0.0, item["bbox"][3] - item["bbox"][1])
+            / frame_area > 0.85
+        )
+    ]
     detections = engine.process_frame(
         frame, now, source, include_non_threats=True
     )

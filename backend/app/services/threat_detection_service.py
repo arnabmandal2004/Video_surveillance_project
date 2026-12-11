@@ -494,12 +494,13 @@ class ThreatEngine:
         found = [item for item in found if id(item) not in suppressed_sharp_matches]
 
         # Do not turn a broad scene/fixture match into a sharp-object alert.
-        # Ceiling fans are a known ambiguous visual pattern: their long blades
-        # can be labeled as knives or scissors, often with an implausibly large
-        # box. Keep such matches visible for an operator, but prevent them from
-        # being overlaid as confirmed threats or triggering an email.
+        # Ceiling fan blades can be mislabeled as knives or scissors with a
+        # box covering a large part of the frame. Such a box is not meaningful
+        # evidence for a sharp object, so discard the match instead of showing
+        # a misleading sharp-object label in the live view.
         frame_height, frame_width = frame.shape[:2]
         frame_area = max(1.0, float(frame_width * frame_height))
+        oversized_sharp_matches: set[int] = set()
         for item in found:
             if item["label"] not in {"knife", "scissors"}:
                 continue
@@ -512,15 +513,8 @@ class ThreatEngine:
                 or box_width / max(1.0, frame_width) > SHARP_OBJECT_MAX_BOX_WIDTH_RATIO
                 or box_height / max(1.0, frame_height) > SHARP_OBJECT_MAX_BOX_HEIGHT_RATIO
             ):
-                item.update(
-                    label="possible_sharp_object",
-                    review_only=True,
-                    display_label="Possible sharp object — review",
-                    review_reason=(
-                        "The model match covers an unusually large part of the image; "
-                        "it may be a fixed object or scene feature."
-                    ),
-                )
+                oversized_sharp_matches.add(id(item))
+        found = [item for item in found if id(item) not in oversized_sharp_matches]
 
         # A generic "weapon in hand" prompt can overlap a more specific item.
         # Keep the specific class when both models prompts identify the same region.
